@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -21,15 +23,21 @@ import (
 )
 
 func main() {
+	initUsers := flag.Bool("init-users", false, "create the initial editor and moderator accounts")
+	flag.Parse()
+	if flag.NArg() != 0 {
+		flag.Usage()
+		os.Exit(2)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx); err != nil {
-		slog.Error("wiki server failed", "error", err)
+	if err := run(ctx, *initUsers); err != nil {
+		slog.Error("wiki command failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context) error {
+func run(ctx context.Context, initUsers bool) error {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("DATABASE_URL is required")
@@ -50,6 +58,20 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
+	store := postgres.New(pool)
+	auth := usecase.NewAuth(store)
+	if initUsers {
+		err := auth.InitAccounts(ctx, os.Getenv("WIKI_EDITOR_PASSWORD"), os.Getenv("WIKI_MODERATOR_PASSWORD"))
+		if err == nil {
+			slog.Info("initial wiki accounts are ready")
+		}
+		return err
+	}
+
+	secureCookie, err := strconv.ParseBool(envOrDefault("COOKIE_SECURE", "false"))
+	if err != nil {
+		return errors.New("COOKIE_SECURE must be a boolean")
+	}
 
 	images, err := localmedia.NewImages(envOrDefault("MEDIA_DIR", "data/media"))
 	if err != nil {
@@ -58,7 +80,8 @@ func run(ctx context.Context) error {
 	defer images.Close()
 
 	mux := http.NewServeMux()
-	httpapi.RegisterPublic(mux, usecase.NewPublic(postgres.New(pool)), images)
+	httpapi.RegisterPublic(mux, usecase.NewPublic(store), images)
+	httpapi.RegisterEditorial(mux, usecase.NewEditorial(store), auth, images, secureCookie)
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,

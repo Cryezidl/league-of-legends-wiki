@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"runeterra-wiki/internal/domain"
 )
@@ -25,6 +26,11 @@ type ManagedSummary struct {
 	Revision int64
 }
 
+type ArticleReference struct {
+	ArticleCard
+	ID domain.ArticleID
+}
+
 type ManagedArticle struct {
 	Article  domain.Article
 	Revision int64
@@ -40,6 +46,7 @@ type ManagedArticle struct {
 type EditorialStore interface {
 	ListByStatus(ctx context.Context, status domain.ArticleStatus, page Page) ([]ManagedSummary, error)
 	Find(ctx context.Context, id domain.ArticleID) (ManagedArticle, error)
+	FindReference(ctx context.Context, slug string) (ArticleReference, error)
 	// InsertDraft and UpdateDraft validate reference existence, target article kinds,
 	// and slug uniqueness before saving the article and its draft content together.
 	InsertDraft(ctx context.Context, draft ManagedArticle) (ManagedArticle, error)
@@ -58,6 +65,17 @@ type Editorial struct {
 
 func NewEditorial(store EditorialStore) Editorial {
 	return Editorial{store: store}
+}
+
+func (s Editorial) Reference(ctx context.Context, role Role, slug string) (ArticleReference, error) {
+	if role != RoleEditor {
+		return ArticleReference{}, ErrForbidden
+	}
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return ArticleReference{}, ErrInvalidInput
+	}
+	return s.store.FindReference(ctx, slug)
 }
 
 // Role arguments come from the authenticated caller at the transport boundary.

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"runeterra-wiki/internal/domain"
+	"runeterra-wiki/internal/localmedia"
 	"runeterra-wiki/internal/usecase"
 )
 
@@ -171,13 +172,28 @@ func paginatedQuery(r *http.Request) (url.Values, usecase.Page, error) {
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	status, message := http.StatusInternalServerError, "internal server error"
+	var maxErr *http.MaxBytesError
 	switch {
-	case errors.Is(err, usecase.ErrInvalidInput), errors.Is(err, domain.ErrInvalidArticleKind):
+	case errors.Is(err, usecase.ErrInvalidInput), errors.Is(err, domain.ErrInvalidArticleKind),
+		errors.Is(err, domain.ErrArticleIdentity), errors.Is(err, domain.ErrInvalidMapCoordinates),
+		errors.Is(err, domain.ErrReviewNoteRequired), errors.Is(err, localmedia.ErrInvalidImage):
 		status, message = http.StatusBadRequest, "invalid request"
+	case errors.Is(err, usecase.ErrUnauthenticated):
+		status, message = http.StatusUnauthorized, "authentication required or credentials invalid"
+	case errors.Is(err, usecase.ErrForbidden):
+		status, message = http.StatusForbidden, "access forbidden"
 	case errors.Is(err, usecase.ErrNotFound):
 		status, message = http.StatusNotFound, "resource not found"
+	case errors.Is(err, usecase.ErrConflict):
+		status, message = http.StatusConflict, "article revision changed"
+	case errors.Is(err, domain.ErrInvalidTransition):
+		status, message = http.StatusConflict, "article status does not allow this action"
+	case errors.As(err, &maxErr), errors.Is(err, localmedia.ErrImageTooLarge):
+		status, message = http.StatusRequestEntityTooLarge, "request body too large"
+	case errors.Is(err, errUnsupportedMediaType):
+		status, message = http.StatusUnsupportedMediaType, "unsupported request content type"
 	default:
-		slog.ErrorContext(r.Context(), "public request failed", "path", r.URL.Path, "error", err)
+		slog.ErrorContext(r.Context(), "HTTP request failed", "path", r.URL.Path, "error", err)
 	}
 	writeJSON(w, status, errorResponse{Error: message})
 }

@@ -14,6 +14,21 @@ import (
 
 var _ usecase.EditorialStore = (*Store)(nil)
 
+func (s *Store) FindReference(ctx context.Context, slug string) (usecase.ArticleReference, error) {
+	const query = `
+		SELECT id, slug, title, kind FROM articles
+		WHERE slug = $1 AND status IN ('draft', 'published')`
+	var ref usecase.ArticleReference
+	err := s.pool.QueryRow(ctx, query, slug).Scan(&ref.ID, &ref.Slug, &ref.Title, &ref.Kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return usecase.ArticleReference{}, usecase.ErrNotFound
+	}
+	if err != nil {
+		return usecase.ArticleReference{}, fmt.Errorf("find editorial reference: %w", err)
+	}
+	return ref, nil
+}
+
 func (s *Store) ListByStatus(ctx context.Context, status domain.ArticleStatus, page usecase.Page) ([]usecase.ManagedSummary, error) {
 	const query = `
 		SELECT id, slug, title, kind, revision
