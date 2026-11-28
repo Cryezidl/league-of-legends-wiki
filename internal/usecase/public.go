@@ -89,6 +89,8 @@ type PublishedReader interface {
 	// PublishedTimeline returns events in chronological order, unknown order last.
 	PublishedTimeline(ctx context.Context, filter TimelineFilter) ([]TimelineEntry, error)
 	PublishedMapPoints(ctx context.Context, regionSlug string) ([]MapPoint, error)
+	// PublishedImageKey returns a key only for an image attached to a published article.
+	PublishedImageKey(ctx context.Context, id domain.MediaID) (string, error)
 }
 
 type Public struct {
@@ -136,4 +138,11 @@ func (s Public) Timeline(ctx context.Context, filter TimelineFilter) ([]Timeline
 
 func (s Public) MapPoints(ctx context.Context, regionSlug string) ([]MapPoint, error) {
 	return s.reader.PublishedMapPoints(ctx, strings.TrimSpace(regionSlug))
+}
+
+func (s Public) ImageKey(ctx context.Context, id domain.MediaID) (string, error) {
+	if id <= 0 {
+		return "", ErrInvalidInput
+	}
+	return s.reader.PublishedImageKey(ctx, id)
 }

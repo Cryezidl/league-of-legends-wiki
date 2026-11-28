@@ -1,0 +1,220 @@
+openapi: 3.1.0
+info:
+  title: Вики Рунтерры
+  version: 0.1.0
+servers:
+  - url: /
+security: []
+paths:
+  /api/articles:
+    get:
+      operationId: searchArticles
+      summary: Найти опубликованные статьи
+      parameters:
+        - name: q
+          in: query
+          description: Поиск по названию и тексту статьи
+          schema: { type: string }
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/ArticleKind' }
+        - $ref: '#/components/parameters/Region'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Карточки статей
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ArticleCard' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/articles/{slug}:
+    get:
+      operationId: getArticle
+      summary: Открыть опубликованную статью со связями и медиа
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Полная статья
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArticlePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/timeline:
+    get:
+      operationId: getTimeline
+      summary: Получить хронологию опубликованных событий
+      parameters:
+        - $ref: '#/components/parameters/Region'
+        - name: character
+          in: query
+          description: Slug персонажа, участвовавшего в событии
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: События в хронологическом порядке, затем события с неизвестным порядком
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/TimelineEntry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/map/markers:
+    get:
+      operationId: getMapMarkers
+      summary: Получить метки опубликованных регионов и локаций
+      parameters:
+        - $ref: '#/components/parameters/Region'
+      responses:
+        '200':
+          description: Карточки с координатами
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/MapPoint' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/media/{id}:
+    get:
+      operationId: getImage
+      summary: Получить иллюстрацию, прикреплённую к опубликованной статье
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: Файл иллюстрации
+          content:
+            image/png: {}
+            image/jpeg: {}
+            image/gif: {}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+components:
+  parameters:
+    Region:
+      name: region
+      in: query
+      description: Slug региона
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      description: Максимальное число записей
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Offset:
+      name: offset
+      in: query
+      description: Число записей, которые нужно пропустить
+      schema: { type: integer, minimum: 0, default: 0 }
+  responses:
+    BadRequest:
+      description: Некорректный параметр запроса
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Ресурс отсутствует или недоступен читателю
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ServerError:
+      description: Ошибка сервера
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    ArticleKind:
+      type: string
+      enum: [region, location, character, event]
+    ArticleCard:
+      type: object
+      required: [slug, title, kind]
+      properties:
+        slug: { type: string }
+        title: { type: string }
+        kind: { $ref: '#/components/schemas/ArticleKind' }
+    ArticlePage:
+      type: object
+      required: [article, body, region, related, media]
+      properties:
+        article: { $ref: '#/components/schemas/ArticleCard' }
+        body: { type: string }
+        region:
+          oneOf:
+            - $ref: '#/components/schemas/ArticleCard'
+            - type: 'null'
+        related:
+          type: array
+          items: { $ref: '#/components/schemas/RelatedArticle' }
+        media:
+          type: array
+          items: { $ref: '#/components/schemas/MediaItem' }
+    RelatedArticle:
+      type: object
+      required: [article, kind, label, incoming]
+      properties:
+        article: { $ref: '#/components/schemas/ArticleCard' }
+        kind:
+          type: string
+          enum: [character_region, character_relationship, event_participation, event_location, location_region, event_region]
+        label: { type: string }
+        incoming: { type: boolean, description: Связанная статья является источником связи }
+    MediaItem:
+      type: object
+      required: [kind, title, source_url, caption, position]
+      properties:
+        kind: { type: string, enum: [image, youtube] }
+        title: { type: string }
+        source_url: { type: string }
+        caption: { type: string }
+        position: { type: integer, minimum: 0 }
+        image_url: { type: string, description: Путь к файлу для вложения image }
+        youtube_video_id: { type: string, description: Идентификатор ролика для вложения youtube }
+    TimelineEntry:
+      type: object
+      required: [article, time_label, order]
+      properties:
+        article: { $ref: '#/components/schemas/ArticleCard' }
+        time_label: { type: string }
+        order: { type: [integer, 'null'], description: Позиция события в хронологии }
+    MapPoint:
+      type: object
+      required: [article, x, y]
+      properties:
+        article: { $ref: '#/components/schemas/ArticleCard' }
+        x: { type: number, minimum: 0, maximum: 1 }
+        y: { type: number, minimum: 0, maximum: 1 }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }

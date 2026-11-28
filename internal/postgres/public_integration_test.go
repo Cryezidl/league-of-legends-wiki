@@ -22,6 +22,7 @@ import (
 func TestPublishedReader(t *testing.T) {
 	pool := integrationPool(t)
 	applySQL(t, pool, "migrations", "0001_init.sql")
+	applySQL(t, pool, "migrations", "0002_article_media_lookup.sql")
 	applySQL(t, pool, "demo.sql")
 	applySQL(t, pool, "demo.sql")
 	ctx := t.Context()
@@ -42,7 +43,13 @@ func TestPublishedReader(t *testing.T) {
 		FROM articles event_article CROSS JOIN articles champion
 		WHERE event_article.slug = 'sylas-escape' AND champion.slug = 'hidden-character';
 		INSERT INTO map_markers (article_id, x, y)
-		SELECT id, 0.5, 0.5 FROM articles WHERE slug IN ('hidden-location', 'visible-location');`
+		SELECT id, 0.5, 0.5 FROM articles WHERE slug IN ('hidden-location', 'visible-location');
+		INSERT INTO media (kind, storage_key)
+		VALUES ('image', 'AAAA.png'), ('image', 'BBBB.png'), ('image', 'CCCC.png');
+		INSERT INTO article_media (article_id, media_id)
+		SELECT a.id, m.id FROM articles a CROSS JOIN media m
+		WHERE a.slug = 'demo-unpublished-event' AND m.storage_key IN ('AAAA.png', 'BBBB.png')
+		   OR a.slug = 'demacia' AND m.storage_key = 'AAAA.png';`
 	if _, err := pool.Exec(ctx, fixtures); err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +152,23 @@ func TestPublishedReader(t *testing.T) {
 		points, err = service.MapPoints(ctx, "hidden-region")
 		if err != nil || len(points) != 0 {
 			t.Fatalf("points for hidden region = %v, error = %v", points, err)
+		}
+	})
+
+	t.Run("only images linked to a published article can be downloaded", func(t *testing.T) {
+		for _, storageKey := range []string{"AAAA.png", "BBBB.png", "CCCC.png"} {
+			var id domain.MediaID
+			if err := pool.QueryRow(ctx, "SELECT id FROM media WHERE storage_key = $1", storageKey).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			key, err := service.ImageKey(ctx, id)
+			if storageKey == "AAAA.png" {
+				if key != storageKey || err != nil {
+					t.Fatalf("published image = %q, error = %v", key, err)
+				}
+			} else if !errors.Is(err, usecase.ErrNotFound) {
+				t.Fatalf("non-public image %q error = %v; want ErrNotFound", storageKey, err)
+			}
 		}
 	})
 }
