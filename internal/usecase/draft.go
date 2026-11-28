@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"fmt"
+	"math"
 
 	"runeterra-wiki/internal/domain"
 )
@@ -59,8 +60,13 @@ func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
 		article.RegionID = input.RegionID
 	}
 
-	if input.Event != nil && article.Kind != domain.KindEvent {
-		return ManagedArticle{}, fmt.Errorf("%w: timing is allowed only for an event", ErrInvalidInput)
+	if input.Event != nil {
+		if article.Kind != domain.KindEvent {
+			return ManagedArticle{}, fmt.Errorf("%w: timing is allowed only for an event", ErrInvalidInput)
+		}
+		if order := input.Event.Order; order != nil && (*order < math.MinInt32 || *order > math.MaxInt32) {
+			return ManagedArticle{}, fmt.Errorf("%w: event order is out of range", ErrInvalidInput)
+		}
 	}
 	if input.Marker != nil {
 		if article.Kind != domain.KindRegion && article.Kind != domain.KindLocation {
@@ -117,7 +123,7 @@ func validateDraftLinks(article domain.Article, links []DraftLink) error {
 func validateDraftMedia(media []DraftMedia) error {
 	seen := make(map[domain.MediaID]struct{}, len(media))
 	for _, item := range media {
-		if item.MediaID <= 0 || item.Position < 0 {
+		if item.MediaID <= 0 || item.Position < 0 || item.Position > math.MaxInt32 {
 			return fmt.Errorf("%w: invalid media attachment", ErrInvalidInput)
 		}
 		if _, exists := seen[item.MediaID]; exists {

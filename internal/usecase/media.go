@@ -2,7 +2,9 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"regexp"
 	"strings"
@@ -11,6 +13,34 @@ import (
 )
 
 var youtubeVideoID = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+
+type ImageFiles interface {
+	Save(io.Reader) (string, error)
+	Remove(string) error
+}
+
+func (s Editorial) UploadImage(ctx context.Context, role Role, files ImageFiles, title, sourceURL string, reader io.Reader) (domain.MediaAsset, error) {
+	if role != RoleEditor {
+		return domain.MediaAsset{}, ErrForbidden
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.MediaAsset{}, err
+	}
+	key, err := files.Save(reader)
+	if err != nil {
+		return domain.MediaAsset{}, err
+	}
+	asset := domain.MediaAsset{
+		Kind: domain.MediaImage, Title: title, SourceURL: sourceURL, StorageKey: key,
+	}
+	saved, err := s.RegisterMedia(ctx, role, asset)
+	// An invalid input guarantees rejection. A connection error can leave the
+	// outcome unknown, so keep the file in case its metadata was committed.
+	if errors.Is(err, ErrInvalidInput) {
+		return domain.MediaAsset{}, errors.Join(err, files.Remove(key))
+	}
+	return saved, err
+}
 
 // RegisterMedia saves metadata. Image storage keys come from the file adapter.
 func (s Editorial) RegisterMedia(ctx context.Context, role Role, asset domain.MediaAsset) (domain.MediaAsset, error) {

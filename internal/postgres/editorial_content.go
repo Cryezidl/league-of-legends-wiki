@@ -1,0 +1,126 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"runeterra-wiki/internal/domain"
+	"runeterra-wiki/internal/usecase"
+)
+
+func readDraftAttachments(ctx context.Context, tx pgx.Tx, item *usecase.ManagedArticle) error {
+	const linksQuery = `
+		SELECT target_article_id, kind, label FROM article_relations
+		WHERE owner_article_id = $1 ORDER BY kind, target_article_id`
+	rows, err := tx.Query(ctx, linksQuery, item.Article.ID)
+	if err != nil {
+		return err
+	}
+	item.Links, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (usecase.DraftLink, error) {
+		var link usecase.DraftLink
+		err := row.Scan(&link.TargetID, &link.Kind, &link.Label)
+		return link, err
+	})
+	if err != nil {
+		return err
+	}
+
+	const mediaQuery = `
+		SELECT media_id, caption, position FROM article_media
+		WHERE article_id = $1 ORDER BY position, media_id`
+	rows, err = tx.Query(ctx, mediaQuery, item.Article.ID)
+	if err != nil {
+		return err
+	}
+	item.Media, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (usecase.DraftMedia, error) {
+		var item usecase.DraftMedia
+		err := row.Scan(&item.MediaID, &item.Caption, &item.Position)
+		return item, err
+	})
+	return err
+}
+
+func writeDraftContent(ctx context.Context, tx pgx.Tx, draft usecase.ManagedArticle, replace bool) error {
+	if err := validateArticleReferences(ctx, tx, draft); err != nil {
+		return err
+	}
+	id := draft.Article.ID
+	var batch pgx.Batch
+	if replace {
+		batch.Queue("DELETE FROM article_relations WHERE owner_article_id = $1", id)
+		batch.Queue("DELETE FROM article_media WHERE article_id = $1", id)
+		batch.Queue("DELETE FROM event_details WHERE article_id = $1", id)
+		batch.Queue("DELETE FROM map_markers WHERE article_id = $1", id)
+	}
+	for _, link := range draft.Links {
+		batch.Queue(`
+			INSERT INTO article_relations (owner_article_id, target_article_id, kind, label)
+			VALUES ($1, $2, $3, $4)`, id, link.TargetID, link.Kind, link.Label)
+	}
+	for _, item := range draft.Media {
+		batch.Queue(`
+			INSERT INTO article_media (article_id, media_id, caption, position)
+			VALUES ($1, $2, $3, $4)`, id, item.MediaID, item.Caption, item.Position)
+	}
+	if draft.Event != nil {
+		batch.Queue(`
+			INSERT INTO event_details (article_id, time_label, timeline_order)
+			VALUES ($1, $2, $3)`, id, draft.Event.TimeLabel, draft.Event.Order)
+	}
+	if draft.Marker != nil {
+		batch.Queue(`
+			INSERT INTO map_markers (article_id, x, y)
+			VALUES ($1, $2, $3)`, id, draft.Marker.X, draft.Marker.Y)
+	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	return tx.SendBatch(ctx, &batch).Close()
+}
+
+func validateArticleReferences(ctx context.Context, tx pgx.Tx, draft usecase.ManagedArticle) error {
+	ids := make([]int64, 0, len(draft.Links)+1)
+	kinds := make([]string, 0, cap(ids))
+	if draft.Article.RegionID != nil {
+		ids = append(ids, int64(*draft.Article.RegionID))
+		kinds = append(kinds, string(domain.KindRegion))
+	}
+	for _, link := range draft.Links {
+		var kind domain.ArticleKind
+		switch link.Kind {
+		case domain.RelationCharacterRegion:
+			kind = domain.KindRegion
+		case domain.RelationCharacterRelationship, domain.RelationEventParticipation:
+			kind = domain.KindCharacter
+		case domain.RelationEventLocation:
+			kind = domain.KindLocation
+		default:
+			return fmt.Errorf("%w: unknown article link kind", usecase.ErrInvalidInput)
+		}
+		ids = append(ids, int64(link.TargetID))
+		kinds = append(kinds, string(kind))
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	const query = `
+		SELECT expected.id, expected.kind
+		FROM unnest($1::bigint[], $2::text[]) AS expected(id, kind)
+		LEFT JOIN articles a ON a.id = expected.id
+		WHERE a.kind IS DISTINCT FROM expected.kind
+		LIMIT 1`
+	var invalidID domain.ArticleID
+	var expectedKind domain.ArticleKind
+	err := tx.QueryRow(ctx, query, ids, kinds).Scan(&invalidID, &expectedKind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: expected a %s article for reference %d", usecase.ErrInvalidInput, expectedKind, invalidID)
+}
