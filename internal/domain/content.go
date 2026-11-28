@@ -13,6 +13,9 @@ const (
 	RelationEventParticipation RelationKind = "event_participation"
 	// RelationEventLocation connects an event to a location.
 	RelationEventLocation RelationKind = "event_location"
+	// RelationLocationRegion and RelationEventRegion describe derived links in public views.
+	RelationLocationRegion RelationKind = "location_region"
+	RelationEventRegion    RelationKind = "event_region"
 )
 
 type ArticleRelation struct {
