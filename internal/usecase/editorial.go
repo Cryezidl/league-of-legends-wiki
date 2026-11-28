@@ -1,0 +1,185 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+
+	"runeterra-wiki/internal/domain"
+)
+
+type Role string
+
+const (
+	RoleEditor    Role = "editor"
+	RoleModerator Role = "moderator"
+)
+
+var (
+	ErrForbidden = errors.New("operation is forbidden for this role")
+	ErrConflict  = errors.New("article has changed since it was opened")
+)
+
+type ManagedSummary struct {
+	ArticleCard
+	ID       domain.ArticleID
+	Revision int64
+}
+
+type ManagedArticle struct {
+	Article  domain.Article
+	Revision int64
+	Links    []DraftLink
+	Media    []DraftMedia
+	Event    *EventTiming
+	Marker   *MarkerPosition
+}
+
+// EditorialStore returns ErrNotFound for missing articles. Article writes are
+// atomic. New articles start at revision 1, and every successful edit or
+// status change increments the revision.
+type EditorialStore interface {
+	ListByStatus(ctx context.Context, status domain.ArticleStatus, page Page) ([]ManagedSummary, error)
+	Find(ctx context.Context, id domain.ArticleID) (ManagedArticle, error)
+	// InsertDraft and UpdateDraft validate reference existence, target article kinds,
+	// and slug uniqueness before saving the article and its draft content together.
+	InsertDraft(ctx context.Context, draft ManagedArticle) (ManagedArticle, error)
+	// UpdateDraft replaces this article's own links while preserving links owned
+	// by other articles. It returns ErrConflict on a revision or status mismatch.
+	UpdateDraft(ctx context.Context, draft ManagedArticle) (ManagedArticle, error)
+	// UpdateReview compares the revision and updates only status and review note.
+	// A stale revision returns ErrConflict.
+	UpdateReview(ctx context.Context, id domain.ArticleID, revision int64, status domain.ArticleStatus, note string) error
+	InsertMedia(ctx context.Context, asset domain.MediaAsset) (domain.MediaAsset, error)
+}
+
+type Editorial struct {
+	store EditorialStore
+}
+
+func NewEditorial(store EditorialStore) Editorial {
+	return Editorial{store: store}
+}
+
+// Role arguments come from the authenticated caller at the transport boundary.
+func (s Editorial) Queue(ctx context.Context, role Role, page Page) ([]ManagedSummary, error) {
+	status, err := queueStatus(role)
+	if err != nil {
+		return nil, err
+	}
+	page, err = page.normalized()
+	if err != nil {
+		return nil, err
+	}
+	return s.store.ListByStatus(ctx, status, page)
+}
+
+func (s Editorial) Article(ctx context.Context, role Role, id domain.ArticleID) (ManagedArticle, error) {
+	status, err := queueStatus(role)
+	if err != nil {
+		return ManagedArticle{}, err
+	}
+	if id <= 0 {
+		return ManagedArticle{}, ErrInvalidInput
+	}
+	item, err := s.store.Find(ctx, id)
+	if err != nil {
+		return ManagedArticle{}, err
+	}
+	if item.Article.Status != status {
+		return ManagedArticle{}, ErrNotFound
+	}
+	return item, nil
+}
+
+func queueStatus(role Role) (domain.ArticleStatus, error) {
+	switch role {
+	case RoleEditor:
+		return domain.StatusDraft, nil
+	case RoleModerator:
+		return domain.StatusInReview, nil
+	default:
+		return "", ErrForbidden
+	}
+}
+
+func (s Editorial) CreateDraft(ctx context.Context, role Role, input DraftInput) (ManagedArticle, error) {
+	if role != RoleEditor {
+		return ManagedArticle{}, ErrForbidden
+	}
+	draft, err := input.prepare(0)
+	if err != nil {
+		return ManagedArticle{}, err
+	}
+	return s.store.InsertDraft(ctx, draft)
+}
+
+func (s Editorial) EditDraft(ctx context.Context, role Role, id domain.ArticleID, revision int64, input DraftInput) (ManagedArticle, error) {
+	if role != RoleEditor {
+		return ManagedArticle{}, ErrForbidden
+	}
+	current, err := s.loadRevision(ctx, id, revision)
+	if err != nil {
+		return ManagedArticle{}, err
+	}
+	if current.Article.Status != domain.StatusDraft {
+		return ManagedArticle{}, domain.ErrInvalidTransition
+	}
+	if input.Kind != current.Article.Kind {
+		return ManagedArticle{}, domain.ErrInvalidArticleKind
+	}
+	draft, err := input.prepare(id)
+	if err != nil {
+		return ManagedArticle{}, err
+	}
+	draft.Article.ReviewNote = current.Article.ReviewNote
+	draft.Revision = revision
+	return s.store.UpdateDraft(ctx, draft)
+}
+
+func (s Editorial) Submit(ctx context.Context, role Role, id domain.ArticleID, revision int64) error {
+	if role != RoleEditor {
+		return ErrForbidden
+	}
+	return s.transition(ctx, id, revision, (*domain.Article).SubmitForReview)
+}
+
+func (s Editorial) Return(ctx context.Context, role Role, id domain.ArticleID, revision int64, note string) error {
+	if role != RoleModerator {
+		return ErrForbidden
+	}
+	return s.transition(ctx, id, revision, func(article *domain.Article) error {
+		return article.ReturnToDraft(note)
+	})
+}
+
+func (s Editorial) Publish(ctx context.Context, role Role, id domain.ArticleID, revision int64) error {
+	if role != RoleModerator {
+		return ErrForbidden
+	}
+	return s.transition(ctx, id, revision, (*domain.Article).Publish)
+}
+
+func (s Editorial) loadRevision(ctx context.Context, id domain.ArticleID, revision int64) (ManagedArticle, error) {
+	if id <= 0 || revision <= 0 {
+		return ManagedArticle{}, ErrInvalidInput
+	}
+	item, err := s.store.Find(ctx, id)
+	if err != nil {
+		return ManagedArticle{}, err
+	}
+	if item.Revision != revision {
+		return ManagedArticle{}, ErrConflict
+	}
+	return item, nil
+}
+
+func (s Editorial) transition(ctx context.Context, id domain.ArticleID, revision int64, change func(*domain.Article) error) error {
+	item, err := s.loadRevision(ctx, id, revision)
+	if err != nil {
+		return err
+	}
+	if err := change(&item.Article); err != nil {
+		return err
+	}
+	return s.store.UpdateReview(ctx, id, revision, item.Article.Status, item.Article.ReviewNote)
+}

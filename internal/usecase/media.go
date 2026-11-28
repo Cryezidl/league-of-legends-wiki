@@ -1,0 +1,45 @@
+package usecase
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"runeterra-wiki/internal/domain"
+)
+
+var youtubeVideoID = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+
+// RegisterMedia saves metadata. Image storage keys come from the file adapter.
+func (s Editorial) RegisterMedia(ctx context.Context, role Role, asset domain.MediaAsset) (domain.MediaAsset, error) {
+	if role != RoleEditor {
+		return domain.MediaAsset{}, ErrForbidden
+	}
+
+	asset.ID = 0
+	asset.Title = strings.TrimSpace(asset.Title)
+	asset.SourceURL = strings.TrimSpace(asset.SourceURL)
+	switch asset.Kind {
+	case domain.MediaYouTube:
+		asset.YouTubeVideoID = strings.TrimSpace(asset.YouTubeVideoID)
+		if !youtubeVideoID.MatchString(asset.YouTubeVideoID) || asset.StorageKey != "" {
+			return domain.MediaAsset{}, fmt.Errorf("%w: invalid YouTube media", ErrInvalidInput)
+		}
+		asset.SourceURL = "https://www.youtube.com/watch?v=" + asset.YouTubeVideoID
+	case domain.MediaImage:
+		if strings.TrimSpace(asset.StorageKey) == "" || asset.YouTubeVideoID != "" {
+			return domain.MediaAsset{}, fmt.Errorf("%w: invalid image media", ErrInvalidInput)
+		}
+		if asset.SourceURL != "" {
+			source, err := url.Parse(asset.SourceURL)
+			if err != nil || source.Hostname() == "" || source.User != nil || (source.Scheme != "https" && source.Scheme != "http") {
+				return domain.MediaAsset{}, fmt.Errorf("%w: invalid image source URL", ErrInvalidInput)
+			}
+		}
+	default:
+		return domain.MediaAsset{}, fmt.Errorf("%w: unknown media kind", ErrInvalidInput)
+	}
+	return s.store.InsertMedia(ctx, asset)
+}
