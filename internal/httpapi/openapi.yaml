@@ -572,23 +572,14 @@ components:
       type: object
       additionalProperties: false
       properties:
+        summary: { type: string, description: Краткое описание в шапке персонажа. }
         full_name: { type: string }
-        aliases: { type: string }
         titles: { type: string }
         species: { type: string }
         age: { type: string }
-        equipment: { type: string }
-        status: { type: string }
-        origin: { type: string }
-        residence: { type: string }
-        partner: { type: string }
-        family: { type: string }
-        occupation: { type: string }
-        faction: { type: string }
-        other_names: { type: string }
-        birth_region: { $ref: '#/components/schemas/ProfileReference' }
-        current_region: { $ref: '#/components/schemas/ProfileReference' }
-        nicknames:
+        statuses: { type: array, items: { type: string } }
+        occupations: { type: array, items: { type: string } }
+        regions:
           type: array
           items:
             type: object
@@ -596,7 +587,11 @@ components:
             additionalProperties: false
             properties:
               name: { type: string }
-              giver: { $ref: '#/components/schemas/ProfileReference' }
+              slug: { type: string }
+              label: { type: string }
+        nicknames:
+          type: array
+          items: { $ref: '#/components/schemas/CharacterNickname' }
         connections:
           type: array
           items:
@@ -617,6 +612,19 @@ components:
             properties:
               name: { type: string }
               description: { type: string }
+              image_id: { type: integer, format: int64, minimum: 1 }
+        biography:
+          type: [array, 'null']
+          description: Этапы жизни персонажа в порядке, заданном редактором.
+          items:
+            type: object
+            required: [title, body]
+            additionalProperties: false
+            properties:
+              title: { type: string }
+              body: { type: string }
+              event_slug: { type: string, description: Адрес опубликованной статьи о событии, если она существует. }
+              image_id: { type: integer, format: int64, minimum: 1 }
         resources:
           type: array
           items:
@@ -627,6 +635,14 @@ components:
               kind: { type: string, enum: [comic, biography, story] }
               title: { type: string }
               url: { type: string, format: uri }
+              description: { type: string }
+    CharacterNickname:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        giver: { $ref: '#/components/schemas/ProfileReference' }
     ProfileReference:
       type: object
       required: [name]

@@ -28,9 +28,10 @@ services:
       PGUSER: wiki
       PGDATABASE: runeterra_wiki
       PGPASSWORD: ${POSTGRES_PASSWORD:-wiki-local-db-password}
-    entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-1", "-f", "/migration.sql", "-f", "/character_demo.sql"]
+    entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-1", "-f", "/migration.sql", "-f", "/profile_cleanup.sql", "-f", "/character_demo.sql"]
     volumes:
       - ./db/migrations/0004_character_profile.sql:/migration.sql:ro
+      - ./db/migrations/0005_character_profile_cleanup.sql:/profile_cleanup.sql:ro
       - ./db/character_demo.sql:/character_demo.sql:ro
 
   wiki:

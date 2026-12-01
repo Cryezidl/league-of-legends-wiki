@@ -111,7 +111,10 @@ func (s *Store) UpdateDraft(ctx context.Context, draft usecase.ManagedArticle) (
 	const query = `
 		UPDATE articles
 		SET slug = $3, title = $4, body = $5, region_id = $6, revision = revision + 1,
-		    character_profile = coalesce($8, character_profile)
+		    character_profile = coalesce(
+		        $8::jsonb || CASE WHEN character_profile ? '_legacy'
+		            THEN jsonb_build_object('_legacy', character_profile->'_legacy') ELSE '{}' END,
+		        character_profile)
 		WHERE id = $1 AND revision = $2 AND status = 'draft' AND kind = $7
 		RETURNING revision, status, review_note, character_profile`
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

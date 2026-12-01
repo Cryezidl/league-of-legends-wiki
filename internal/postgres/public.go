@@ -208,10 +208,9 @@ func (s *Store) PublishedMapPoints(ctx context.Context, regionSlug string) ([]us
 func (s *Store) PublishedImageKey(ctx context.Context, id domain.MediaID) (string, error) {
 	const query = `
 		SELECT m.storage_key FROM media m
-		WHERE m.id = $1 AND m.kind = 'image' AND EXISTS (
-			SELECT 1 FROM article_media am
-			JOIN published_articles a ON a.id = am.article_id
-			WHERE am.media_id = m.id
+		WHERE m.id = $1 AND m.kind = 'image' AND (
+			EXISTS (SELECT 1 FROM article_media am JOIN published_articles a ON a.id = am.article_id WHERE am.media_id = m.id)
+			OR EXISTS (SELECT 1 FROM articles a WHERE a.status = 'published' AND (` + profileImageReference + `))
 		)`
 	var key string
 	err := s.pool.QueryRow(ctx, query, id).Scan(&key)

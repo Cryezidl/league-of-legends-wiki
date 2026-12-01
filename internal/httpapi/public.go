@@ -178,6 +178,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	status, message := http.StatusInternalServerError, "internal server error"
 	var maxErr *http.MaxBytesError
 	switch {
+	case errors.Is(err, usecase.ErrBiographyEvent):
+		status, message = http.StatusBadRequest, "biography event must be a published event article"
 	case errors.Is(err, usecase.ErrInvalidInput), errors.Is(err, domain.ErrInvalidArticleKind),
 		errors.Is(err, domain.ErrArticleIdentity), errors.Is(err, domain.ErrInvalidMapCoordinates),
 		errors.Is(err, domain.ErrReviewNoteRequired), errors.Is(err, localmedia.ErrInvalidImage):

@@ -11,13 +11,18 @@ import (
 	"runeterra-wiki/internal/usecase"
 )
 
+// profileImageReference is shared by the public and editorial image lookups.
+const profileImageReference = `
+		a.character_profile @> jsonb_build_object('abilities', jsonb_build_array(jsonb_build_object('image_id', m.id)))
+		OR a.character_profile @> jsonb_build_object('biography', jsonb_build_array(jsonb_build_object('image_id', m.id)))`
+
 func (s *Store) FindAttachment(ctx context.Context, id domain.ArticleID, mediaID domain.MediaID, status domain.ArticleStatus) (domain.MediaAsset, error) {
 	const query = `
 		SELECT m.id, m.kind, m.title, m.source_url, coalesce(m.storage_key, ''), coalesce(m.youtube_video_id, '')
-		FROM article_media am
-		JOIN articles a ON a.id = am.article_id
-		JOIN media m ON m.id = am.media_id
-		WHERE a.id = $1 AND m.id = $2 AND a.status = $3`
+		FROM articles a CROSS JOIN media m
+		WHERE a.id = $1 AND m.id = $2 AND a.status = $3
+		  AND (EXISTS (SELECT 1 FROM article_media am WHERE am.article_id = a.id AND am.media_id = m.id)
+		       OR (m.kind = 'image' AND (` + profileImageReference + `)))`
 	var asset domain.MediaAsset
 	err := s.pool.QueryRow(ctx, query, id, mediaID, status).Scan(
 		&asset.ID, &asset.Kind, &asset.Title, &asset.SourceURL, &asset.StorageKey, &asset.YouTubeVideoID,
@@ -67,6 +72,12 @@ func writeDraftContent(ctx context.Context, tx pgx.Tx, draft usecase.ManagedArti
 	if err := validateArticleReferences(ctx, tx, draft); err != nil {
 		return err
 	}
+	if err := validateBiographyEvents(ctx, tx, draft.Profile); err != nil {
+		return err
+	}
+	if err := validateProfileImages(ctx, tx, draft.Profile); err != nil {
+		return err
+	}
 	id := draft.Article.ID
 	var batch pgx.Batch
 	if replace {
@@ -99,6 +110,67 @@ func writeDraftContent(ctx context.Context, tx pgx.Tx, draft usecase.ManagedArti
 		return nil
 	}
 	return tx.SendBatch(ctx, &batch).Close()
+}
+
+func validateProfileImages(ctx context.Context, tx pgx.Tx, profile *domain.CharacterProfile) error {
+	if profile == nil {
+		return nil
+	}
+	var ids []int64
+	for _, ability := range profile.Abilities {
+		if ability.ImageID != nil {
+			ids = append(ids, int64(*ability.ImageID))
+		}
+	}
+	for _, stage := range profile.Biography {
+		if stage.ImageID != nil {
+			ids = append(ids, int64(*stage.ImageID))
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var invalid bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM unnest($1::bigint[]) AS asset(id)
+			WHERE NOT EXISTS (SELECT 1 FROM media m WHERE m.id = asset.id AND m.kind = 'image')
+		)`, ids).Scan(&invalid)
+	if err != nil {
+		return err
+	}
+	if invalid {
+		return fmt.Errorf("%w: profile illustration must be a stored image", usecase.ErrInvalidInput)
+	}
+	return nil
+}
+
+func validateBiographyEvents(ctx context.Context, tx pgx.Tx, profile *domain.CharacterProfile) error {
+	if profile == nil {
+		return nil
+	}
+	var slugs []string
+	for _, stage := range profile.Biography {
+		if stage.EventSlug != "" {
+			slugs = append(slugs, stage.EventSlug)
+		}
+	}
+	if len(slugs) == 0 {
+		return nil
+	}
+	var invalid bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM unnest($1::text[]) AS event(slug)
+			WHERE NOT EXISTS (SELECT 1 FROM published_articles a WHERE a.slug = event.slug AND a.kind = 'event')
+		)`, slugs).Scan(&invalid)
+	if err != nil {
+		return err
+	}
+	if invalid {
+		return usecase.ErrBiographyEvent
+	}
+	return nil
 }
 
 func validateArticleReferences(ctx context.Context, tx pgx.Tx, draft usecase.ManagedArticle) error {

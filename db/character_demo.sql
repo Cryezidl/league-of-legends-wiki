@@ -1,12 +1,22 @@
 UPDATE articles
 SET character_profile = '{
-    "full_name": "Люксанна Краунгард",
-    "aliases": "Люкс",
+    "full_name": "Люкс Краунгард",
     "titles": "Леди сияния",
     "species": "Человек",
-    "origin": "Высокое Серебряное Озеро",
-    "family": "Гарен, старший брат. Питер и Агата, родители. Тианна, тётя.",
-    "occupation": "Демасийская волшебница",
+    "age": "21 год",
+    "statuses": ["Жива"],
+    "occupations": ["Демасийская волшебница"],
+    "regions": [
+        {"name": "Демасия", "slug": "demacia", "label": "Регион рождения"},
+        {"name": "Демасия", "slug": "demacia", "label": "Текущее положение"}
+    ],
+    "nicknames": [{"name": "Огонёк", "giver": {"name": "Сайлас", "slug": "sylas"}}],
+    "connections": [
+        {"name": "Сайлас", "slug": "sylas", "label": "Люкс навещала его в заключении"},
+        {"name": "Гарен", "slug": "garen", "label": "Брат"},
+        {"name": "Питер и Агата", "label": "родители"},
+        {"name": "Тианна", "label": "тётя"}
+    ],
     "traits": "Любознательная и оптимистичная. Хочет, чтобы Демасия стала справедливее к магам.",
     "abilities": [
         {"name": "Магия света", "description": "Управляет светом и может придавать ему форму."}
@@ -19,32 +29,11 @@ SET character_profile = '{
 }'::jsonb
 WHERE slug = 'lux' AND kind = 'character' AND character_profile IS NULL;
 
--- Fill the new fields for the original demo profile without overwriting edits.
-UPDATE articles
-SET character_profile = '{
-    "age": "21 год",
-    "status": "Жива",
-    "birth_region": {"name": "Демасия", "slug": "demacia"},
-    "current_region": {"name": "Демасия", "slug": "demacia"},
-    "nicknames": [{"name": "Огонёк", "giver": {"name": "Сайлас", "slug": "sylas"}}],
-    "connections": [
-        {"name": "Сайлас", "slug": "sylas", "label": "Люкс навещала его в заключении"},
-        {"name": "Гарен", "slug": "garen", "label": "Брат"}
-    ]
-}'::jsonb || (character_profile - 'full_name') ||
-    jsonb_build_object('full_name', 'Люкс Краунгард')
-WHERE slug = 'lux' AND kind = 'character'
-  AND character_profile->>'full_name' = 'Люксанна Краунгард'
-  AND character_profile->>'aliases' = 'Люкс'
-  AND NOT (character_profile ?| ARRAY['birth_region', 'current_region', 'nicknames', 'connections']);
-
 UPDATE articles
 SET character_profile = '{
     "titles": "Ледяная лучница",
     "species": "Ледорождённая",
-    "equipment": "Лук из Истинного Льда",
-    "origin": "Фрельйорд",
-    "occupation": "Предводительница аваросанцев",
+    "occupations": ["Предводительница аваросанцев"],
     "traits": "Стремится объединить Фрельйорд, хотя чувствует себя неуверенно в роли вождя.",
     "abilities": [{"name": "Магия Ледорождённых", "description": "Сила предков позволяет Эш владеть луком из Истинного Льда."}],
     "resources": [
@@ -58,9 +47,7 @@ UPDATE articles
 SET character_profile = '{
     "titles": "Освобождённый",
     "species": "Человек",
-    "equipment": "Петрицитовые цепи",
-    "origin": "Окраины Великого города Демасии",
-    "occupation": "Вожак восстания магов",
+    "occupations": ["Вожак восстания магов"],
     "abilities": [
         {"name": "Чувство магии", "description": "Может обнаруживать скрытые магические способности у других людей."},
         {"name": "Поглощение магии", "description": "Способен обратить чужую магию себе на пользу."}
@@ -71,3 +58,13 @@ SET character_profile = '{
     ]
 }'::jsonb
 WHERE slug = 'sylas' AND kind = 'character' AND character_profile IS NULL;
+
+-- Keep the existing sample event as an editable biography stage.
+UPDATE articles
+SET character_profile = jsonb_set(character_profile, '{biography}', '[{
+    "title": "Побег Сайласа",
+    "body": "Сайлас использовал магию Люкс, чтобы вырваться на свободу.",
+    "event_slug": "sylas-escape"
+}]'::jsonb)
+WHERE slug IN ('lux', 'sylas') AND character_profile IS NOT NULL AND NOT character_profile ? 'biography'
+  AND EXISTS (SELECT 1 FROM published_articles WHERE slug = 'sylas-escape' AND kind = 'event');

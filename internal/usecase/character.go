@@ -1,12 +1,15 @@
 package usecase
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 
 	"runeterra-wiki/internal/domain"
 )
+
+var ErrBiographyEvent = errors.New("biography event must be a published event article")
 
 func validateCharacterProfile(kind domain.ArticleKind, profile *domain.CharacterProfile) error {
 	if profile == nil {
@@ -15,15 +18,30 @@ func validateCharacterProfile(kind domain.ArticleKind, profile *domain.Character
 	if kind != domain.KindCharacter {
 		return fmt.Errorf("%w: a profile requires a character article", ErrInvalidInput)
 	}
-	for _, reference := range []*domain.ProfileReference{profile.BirthRegion, profile.CurrentRegion} {
-		if reference != nil && strings.TrimSpace(reference.Name) == "" {
+	for _, list := range [][]string{profile.Statuses, profile.Occupations} {
+		for _, value := range list {
+			if strings.TrimSpace(value) == "" {
+				return fmt.Errorf("%w: a status or occupation cannot be empty", ErrInvalidInput)
+			}
+		}
+	}
+	for _, region := range profile.Regions {
+		if strings.TrimSpace(region.Name) == "" {
 			return fmt.Errorf("%w: a region needs a name", ErrInvalidInput)
 		}
 	}
-	for _, nickname := range profile.Nicknames {
-		if strings.TrimSpace(nickname.Name) == "" ||
-			(nickname.Giver != nil && strings.TrimSpace(nickname.Giver.Name) == "") {
-			return fmt.Errorf("%w: a nickname and its giver need names", ErrInvalidInput)
+	for _, stage := range profile.Biography {
+		if strings.TrimSpace(stage.Title) == "" || strings.TrimSpace(stage.Body) == "" {
+			return fmt.Errorf("%w: a biography stage needs a title and description", ErrInvalidInput)
+		}
+		if strings.TrimSpace(stage.EventSlug) != stage.EventSlug {
+			return ErrBiographyEvent
+		}
+	}
+	for _, name := range profile.Nicknames {
+		if strings.TrimSpace(name.Name) == "" ||
+			(name.Giver != nil && strings.TrimSpace(name.Giver.Name) == "") {
+			return fmt.Errorf("%w: an alternate name and its giver need names", ErrInvalidInput)
 		}
 	}
 	for _, connection := range profile.Connections {
