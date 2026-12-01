@@ -10,7 +10,7 @@ import (
 
 // DraftLink relates the article being edited to another article. A character
 // owns its links to regions and other characters. Regions own their curated
-// character links. Events own their links to locations and
+// character links. Events own their links to regions, locations and
 // participants. Public views represent participation as a
 // character-to-event edge.
 type DraftLink struct {
@@ -37,18 +37,19 @@ type MarkerPosition struct {
 }
 
 type DraftInput struct {
-	Kind          domain.ArticleKind
-	Slug          string
-	Title         string
-	Body          string
-	RegionID      *domain.ArticleID
-	Links         []DraftLink
-	Media         []DraftMedia
-	Event         *EventTiming
-	Marker        *MarkerPosition
-	Profile       *domain.CharacterProfile
-	RegionDetails *domain.RegionDetails
-	ItemDetails   *domain.ItemDetails
+	Kind            domain.ArticleKind
+	Slug            string
+	Title           string
+	Body            string
+	RegionID        *domain.ArticleID
+	Links           []DraftLink
+	Media           []DraftMedia
+	Event           *EventTiming
+	Marker          *MarkerPosition
+	Profile         *domain.CharacterProfile
+	RegionDetails   *domain.RegionDetails
+	ItemDetails     *domain.ItemDetails
+	EventReferences []domain.EventReference
 }
 
 func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
@@ -111,17 +112,57 @@ func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
 	if input.ItemDetails != nil && article.Kind != domain.KindItem {
 		return ManagedArticle{}, fmt.Errorf("%w: item details require an item", ErrInvalidInput)
 	}
+	references, err := normalizeEventReferences(article.Kind, input.EventReferences)
+	if err != nil {
+		return ManagedArticle{}, err
+	}
 
 	return ManagedArticle{
-		Article:       article,
-		Links:         input.Links,
-		Media:         input.Media,
-		Event:         input.Event,
-		Marker:        input.Marker,
-		Profile:       input.Profile,
-		RegionDetails: input.RegionDetails,
-		ItemDetails:   input.ItemDetails,
+		Article:         article,
+		Links:           input.Links,
+		Media:           input.Media,
+		Event:           input.Event,
+		Marker:          input.Marker,
+		Profile:         input.Profile,
+		RegionDetails:   input.RegionDetails,
+		ItemDetails:     input.ItemDetails,
+		EventReferences: references,
 	}, nil
+}
+
+func normalizeEventReferences(kind domain.ArticleKind, references []domain.EventReference) ([]domain.EventReference, error) {
+	if len(references) == 0 {
+		return nil, nil
+	}
+	if kind != domain.KindEvent {
+		return nil, fmt.Errorf("%w: event references require an event", ErrInvalidInput)
+	}
+	type referenceKey struct {
+		kind domain.RelationKind
+		name string
+	}
+	seen := make(map[referenceKey]bool, len(references))
+	normalized := make([]domain.EventReference, 0, len(references))
+	for _, entry := range references {
+		entry.Name = strings.TrimSpace(entry.Name)
+		entry.Description = strings.TrimSpace(entry.Description)
+		key := referenceKey{entry.Kind, strings.ToLower(entry.Name)}
+		if entry.Name == "" || seen[key] {
+			return nil, fmt.Errorf("%w: event references need distinct names per group", ErrInvalidInput)
+		}
+		switch entry.Kind {
+		case domain.RelationEventParticipation:
+		case domain.RelationEventRegion, domain.RelationEventLocation:
+			if entry.Description != "" {
+				return nil, fmt.Errorf("%w: a description requires a participant", ErrInvalidInput)
+			}
+		default:
+			return nil, fmt.Errorf("%w: invalid event reference kind", ErrInvalidInput)
+		}
+		seen[key] = true
+		normalized = append(normalized, entry)
+	}
+	return normalized, nil
 }
 
 func normalizeRegionNames(names []string) ([]string, error) {
@@ -150,7 +191,7 @@ func validateDraftLinks(article domain.Article, links []DraftLink) error {
 		switch link.Kind {
 		case domain.RelationCharacterRegion, domain.RelationCharacterRelationship:
 			ownerKind = domain.KindCharacter
-		case domain.RelationEventParticipation, domain.RelationEventLocation:
+		case domain.RelationEventParticipation, domain.RelationEventLocation, domain.RelationEventRegion:
 			ownerKind = domain.KindEvent
 		case domain.RelationRegionRepresentative, domain.RelationRegionRelatedCharacter, domain.RelationRegionConnection:
 			ownerKind = domain.KindRegion

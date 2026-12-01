@@ -187,7 +187,7 @@ func validateArticleReferences(ctx context.Context, tx pgx.Tx, draft usecase.Man
 	for _, link := range draft.Links {
 		var kind domain.ArticleKind
 		switch link.Kind {
-		case domain.RelationCharacterRegion:
+		case domain.RelationCharacterRegion, domain.RelationEventRegion:
 			kind = domain.KindRegion
 		case domain.RelationCharacterRelationship, domain.RelationEventParticipation,
 			domain.RelationRegionRepresentative, domain.RelationRegionRelatedCharacter:

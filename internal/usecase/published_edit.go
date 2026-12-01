@@ -45,6 +45,7 @@ func (s Editorial) EditPublished(ctx context.Context, role Role, slug string, ed
 		Kind: a.Kind, Slug: a.Slug, Title: a.Title, Body: a.Body, RegionID: a.RegionID,
 		Links: current.Links, Media: current.Media, Event: current.Event, Marker: current.Marker, Profile: current.Profile,
 		RegionDetails: current.RegionDetails, ItemDetails: current.ItemDetails,
+		EventReferences: current.EventReferences,
 	}
 	if err := edit.apply(&input); err != nil {
 		return ManagedArticle{}, err
@@ -74,6 +75,19 @@ func (edit PublishedEdit) apply(input *DraftInput) error {
 			return ErrInvalidInput
 		}
 		return replaceEditValue(edit.Value, &input.Event)
+	case "event_links":
+		if input.Kind != domain.KindEvent {
+			return ErrInvalidInput
+		}
+		var change struct {
+			Links      *[]DraftLink             `json:"links"`
+			References *[]domain.EventReference `json:"event_references"`
+		}
+		if err := decodeEditValue(edit.Value, &change); err != nil || change.Links == nil || change.References == nil {
+			return ErrInvalidInput
+		}
+		input.Links, input.EventReferences = *change.Links, *change.References
+		return nil
 	case "marker":
 		if input.Kind != domain.KindRegion && input.Kind != domain.KindLocation {
 			return ErrInvalidInput

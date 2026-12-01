@@ -16,11 +16,17 @@ const (
 	RelationRegionRepresentative   RelationKind = "region_representative"
 	RelationRegionRelatedCharacter RelationKind = "region_related_character"
 	RelationRegionConnection       RelationKind = "region_connection"
-	// RelationEventRegion describes a derived link in public views.
+	// RelationEventRegion can be explicit or derived from the location of the event.
 	RelationEventRegion RelationKind = "event_region"
 	// RelationLocationRegion describes a derived link in public views.
 	RelationLocationRegion RelationKind = "location_region"
 )
+
+type EventReference struct {
+	Kind        RelationKind `json:"kind"`
+	Name        string       `json:"name"`
+	Description string       `json:"description,omitempty"`
+}
 
 type RegionDetails struct {
 	SymbolID            *MediaID `json:"symbol_id,omitempty"`

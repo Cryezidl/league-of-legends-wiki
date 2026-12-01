@@ -62,14 +62,15 @@ type MediaItem struct {
 }
 
 type ArticlePage struct {
-	Article       ArticleCard
-	Body          string
-	Region        *ArticleCard
-	Related       []RelatedArticle
-	Media         []MediaItem
-	Profile       *domain.CharacterProfile
-	RegionDetails *domain.RegionDetails
-	ItemDetails   *domain.ItemDetails
+	Article         ArticleCard
+	Body            string
+	Region          *ArticleCard
+	Related         []RelatedArticle
+	Media           []MediaItem
+	Profile         *domain.CharacterProfile
+	RegionDetails   *domain.RegionDetails
+	ItemDetails     *domain.ItemDetails
+	EventReferences []domain.EventReference
 }
 
 type TimelineEntry struct {

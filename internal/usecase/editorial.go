@@ -33,15 +33,16 @@ type ArticleReference struct {
 }
 
 type ManagedArticle struct {
-	Article       domain.Article
-	Revision      int64
-	Links         []DraftLink
-	Media         []DraftMedia
-	Event         *EventTiming
-	Marker        *MarkerPosition
-	Profile       *domain.CharacterProfile
-	RegionDetails *domain.RegionDetails
-	ItemDetails   *domain.ItemDetails
+	Article         domain.Article
+	Revision        int64
+	Links           []DraftLink
+	Media           []DraftMedia
+	Event           *EventTiming
+	Marker          *MarkerPosition
+	Profile         *domain.CharacterProfile
+	RegionDetails   *domain.RegionDetails
+	ItemDetails     *domain.ItemDetails
+	EventReferences []domain.EventReference
 }
 
 // EditorialStore returns ErrNotFound for missing articles. Article writes are
@@ -168,6 +169,9 @@ func (s Editorial) EditDraft(ctx context.Context, role Role, id domain.ArticleID
 		}
 		if input.ItemDetails == nil {
 			input.ItemDetails = current.ItemDetails
+		}
+		if input.EventReferences == nil {
+			input.EventReferences = current.EventReferences
 		}
 	}
 	draft, err := input.prepare(id)

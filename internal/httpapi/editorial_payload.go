@@ -13,15 +13,16 @@ type managedSummary struct {
 
 type draftBody struct {
 	articleCard
-	Body          string                   `json:"body"`
-	RegionID      *domain.ArticleID        `json:"region_id"`
-	Links         []usecase.DraftLink      `json:"links"`
-	Media         []usecase.DraftMedia     `json:"media"`
-	Event         *usecase.EventTiming     `json:"event"`
-	Marker        *usecase.MarkerPosition  `json:"marker"`
-	Profile       *domain.CharacterProfile `json:"profile,omitempty"`
-	RegionDetails *domain.RegionDetails    `json:"region_details,omitempty"`
-	ItemDetails   *domain.ItemDetails      `json:"item_details,omitempty"`
+	Body            string                   `json:"body"`
+	RegionID        *domain.ArticleID        `json:"region_id"`
+	Links           []usecase.DraftLink      `json:"links"`
+	Media           []usecase.DraftMedia     `json:"media"`
+	Event           *usecase.EventTiming     `json:"event"`
+	Marker          *usecase.MarkerPosition  `json:"marker"`
+	Profile         *domain.CharacterProfile `json:"profile,omitempty"`
+	RegionDetails   *domain.RegionDetails    `json:"region_details,omitempty"`
+	ItemDetails     *domain.ItemDetails      `json:"item_details,omitempty"`
+	EventReferences []domain.EventReference  `json:"event_references,omitempty"`
 }
 
 type managedArticle struct {
@@ -37,6 +38,7 @@ func (draft draftBody) input() usecase.DraftInput {
 		Kind: draft.Kind, Slug: draft.Slug, Title: draft.Title, Body: draft.Body, RegionID: draft.RegionID,
 		Links: draft.Links, Media: draft.Media, Event: draft.Event, Marker: draft.Marker,
 		Profile: draft.Profile, RegionDetails: draft.RegionDetails, ItemDetails: draft.ItemDetails,
+		EventReferences: draft.EventReferences,
 	}
 }
 
@@ -50,6 +52,7 @@ func managedArticleResponse(item usecase.ManagedArticle) managedArticle {
 			Links: append([]usecase.DraftLink{}, item.Links...), Media: append([]usecase.DraftMedia{}, item.Media...),
 			Event: item.Event, Marker: item.Marker, Profile: item.Profile,
 			RegionDetails: item.RegionDetails, ItemDetails: item.ItemDetails,
+			EventReferences: item.EventReferences,
 		},
 	}
 }

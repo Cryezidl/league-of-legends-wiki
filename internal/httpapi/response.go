@@ -68,6 +68,7 @@ type articlePage struct {
 	Profile       *domain.CharacterProfile `json:"profile,omitempty"`
 	RegionDetails *regionPageDetails       `json:"region_details,omitempty"`
 	ItemDetails   *domain.ItemDetails      `json:"item_details,omitempty"`
+	EventDetails  *eventPageDetails        `json:"event_details,omitempty"`
 }
 
 type regionPageDetails struct {
@@ -76,6 +77,18 @@ type regionPageDetails struct {
 	Representatives   []articleSearchCard `json:"representatives"`
 	RelatedCharacters []articleSearchCard `json:"related_characters"`
 	Connections       []articleSearchCard `json:"connections"`
+}
+
+type eventPageDetails struct {
+	Regions      []articleCard           `json:"regions"`
+	Locations    []articleCard           `json:"locations"`
+	Participants []eventParticipant      `json:"participants"`
+	References   []domain.EventReference `json:"references,omitempty"`
+}
+
+type eventParticipant struct {
+	Character   articleSearchCard `json:"character"`
+	Description string            `json:"description"`
 }
 
 type timelineEntry struct {
@@ -110,11 +123,33 @@ func articleResponse(page usecase.ArticlePage) articlePage {
 		if result.ItemDetails == nil {
 			result.ItemDetails = &domain.ItemDetails{}
 		}
+	case domain.KindEvent:
+		result.EventDetails = &eventPageDetails{
+			Regions: []articleCard{}, Locations: []articleCard{}, Participants: []eventParticipant{}, References: page.EventReferences,
+		}
 	}
 	for _, link := range page.Related {
 		result.Related = append(result.Related, relatedArticle{
 			Article: cardResponse(link.Article), Kind: link.Kind, Label: link.Label, Incoming: link.Incoming,
 		})
+		if result.EventDetails != nil {
+			switch link.Kind {
+			case domain.RelationEventRegion, domain.RelationEventLocation:
+				card := cardResponse(link.Article)
+				if link.Label != "" {
+					card.Title = link.Label
+				}
+				if link.Kind == domain.RelationEventRegion {
+					result.EventDetails.Regions = append(result.EventDetails.Regions, card)
+				} else {
+					result.EventDetails.Locations = append(result.EventDetails.Locations, card)
+				}
+			case domain.RelationEventParticipation:
+				result.EventDetails.Participants = append(result.EventDetails.Participants, eventParticipant{
+					Character: imageCardResponse(link.Article), Description: link.Label,
+				})
+			}
+		}
 	}
 	for _, item := range page.Media {
 		asset := item.Asset

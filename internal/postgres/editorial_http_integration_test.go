@@ -217,9 +217,11 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 		moderator.json(http.MethodPost, path+"/publish", revisionBody(draft.Revision+1), 204, nil)
 	}
 
-	var luxRef, sylasRef resourceID
+	var luxRef, sylasRef, freljord, capital resourceID
 	editor.json(http.MethodGet, "/api/editorial/references/lux", "", 200, &luxRef)
 	editor.json(http.MethodGet, "/api/editorial/references/sylas", "", 200, &sylasRef)
+	editor.json(http.MethodGet, "/api/editorial/references/freljord", "", 200, &freljord)
+	editor.json(http.MethodGet, "/api/editorial/references/great-city-of-demacia", "", 200, &capital)
 	const regionURL = "/api/articles/demacia"
 	var regionPage struct {
 		Body    string `json:"body"`
@@ -269,6 +271,75 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 		len(details.Representatives) != 1 || details.Representatives[0].Slug != "lux" ||
 		details.Representatives[0].ImageURL != imageURL || len(details.Related) != 1 || details.Related[0].Slug != "sylas" {
 		t.Fatalf("public region details = %+v", details)
+	}
+
+	editor.json(http.MethodPost, articles, fmt.Sprintf(`{"kind":"event","slug":"test-event-details","title":"Event",
+		"body":"Event description","event_references":[
+		{"kind":"event_region","name":"Первые земли"},{"kind":"event_location","name":"Мистфолл"},
+		{"kind":"event_participation","name":"Титаны","description":"Спустились с небес"}],
+		"links":[{"target_id":%d,"kind":"event_location"},
+		{"target_id":%d,"kind":"event_region"},{"target_id":%d,"kind":"event_region"},
+		{"target_id":%d,"kind":"event_region"},{"target_id":%d,"kind":"event_participation","label":"Opened the gate"},
+		{"target_id":%d,"kind":"event_participation"}],"media":[{"media_id":%d}]}`,
+		capital.ID, region.ID, freljord.ID, linkedRegion.ID, luxRef.ID, sample.ID, video.ID), 201, &draft)
+	publish(draft)
+	var eventPage struct {
+		Body    string            `json:"body"`
+		Media   []json.RawMessage `json:"media"`
+		Details struct {
+			Regions []struct {
+				Slug string `json:"slug"`
+			} `json:"regions"`
+			Participants []struct {
+				Character struct {
+					Slug string `json:"slug"`
+				} `json:"character"`
+				Description string `json:"description"`
+			} `json:"participants"`
+			Locations []struct {
+				Slug string `json:"slug"`
+			} `json:"locations"`
+			References []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			} `json:"references"`
+		} `json:"event_details"`
+	}
+	anonymous.json(http.MethodGet, "/api/articles/test-event-details", "", 200, &eventPage)
+	regions, participants := eventPage.Details.Regions, eventPage.Details.Participants
+	if eventPage.Body != "Event description" || len(eventPage.Media) != 1 ||
+		len(regions) != 2 || regions[0].Slug != "demacia" || regions[1].Slug != "freljord" ||
+		len(participants) != 1 || participants[0].Character.Slug != "lux" || participants[0].Description != "Opened the gate" {
+		t.Fatalf("public event = %+v", eventPage)
+	}
+	if len(eventPage.Details.Locations) != 1 || eventPage.Details.Locations[0].Slug != "great-city-of-demacia" ||
+		len(eventPage.Details.References) != 3 || eventPage.Details.References[0].Name != "Первые земли" ||
+		eventPage.Details.References[1].Name != "Мистфолл" || eventPage.Details.References[2].Description != "Спустились с небес" {
+		t.Fatalf("public event references = %+v", eventPage.Details)
+	}
+	const eventEditURL = "/api/editorial/published/test-event-details"
+	editor.json(http.MethodGet, eventEditURL, "", 200, &editing)
+	patchField(eventEditURL, editing.Revision, "event", `{"time_label":"Древность","order":-9000}`, 200, &saved)
+	patchField(eventEditURL, saved.Revision, "event_links", fmt.Sprintf(`{"links":[
+		{"target_id":%d,"kind":"event_location","label":"Мистфолл"},{"target_id":%d,"kind":"event_region"},
+		{"target_id":%d,"kind":"event_participation","label":"Opened the gate"}],"event_references":[
+		{"kind":"event_region","name":"Первые земли"},{"kind":"event_participation","name":"Титаны","description":"Спустились с небес"}]}`,
+		capital.ID, freljord.ID, luxRef.ID), 200, &saved)
+	anonymous.json(http.MethodGet, "/api/articles/test-event-details", "", 200, &eventPage)
+	if len(eventPage.Details.Locations) != 1 || len(eventPage.Details.References) != 2 || len(eventPage.Media) != 1 ||
+		eventPage.Details.References[1].Description != "Спустились с небес" {
+		t.Fatalf("attaching an event reference changed unrelated content: %+v", eventPage)
+	}
+	var timeline struct {
+		Items []struct {
+			Article struct {
+				Slug string `json:"slug"`
+			} `json:"article"`
+		} `json:"items"`
+	}
+	anonymous.json(http.MethodGet, "/api/timeline?region=freljord", "", 200, &timeline)
+	if len(timeline.Items) != 1 || timeline.Items[0].Article.Slug != "test-event-details" {
+		t.Fatalf("timeline for direct region = %+v", timeline.Items)
 	}
 
 	editor.json(http.MethodPost, articles, fmt.Sprintf(`{"kind":"item","slug":"test-item-details","title":"Item",

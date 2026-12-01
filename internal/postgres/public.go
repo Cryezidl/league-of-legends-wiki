@@ -70,7 +70,7 @@ func (s *Store) PublishedArticle(ctx context.Context, slug string) (usecase.Arti
 	err := pgx.BeginTxFunc(ctx, s.pool, options, func(tx pgx.Tx) error {
 		const query = `
 			SELECT a.id, a.slug, a.title, a.kind, a.body, region.slug, region.title,
-			       details.character_profile, details.region_details, details.item_details
+			       details.character_profile, details.region_details, details.item_details, details.event_references
 			FROM published_articles a
 			JOIN articles details ON details.id = a.id
 			LEFT JOIN published_articles region ON region.id = a.region_id AND region.kind = 'region'
@@ -79,7 +79,7 @@ func (s *Store) PublishedArticle(ctx context.Context, slug string) (usecase.Arti
 		var regionSlug, regionTitle *string
 		err := tx.QueryRow(ctx, query, slug).Scan(
 			&id, &page.Article.Slug, &page.Article.Title, &page.Article.Kind, &page.Body,
-			&regionSlug, &regionTitle, &page.Profile, &page.RegionDetails, &page.ItemDetails,
+			&regionSlug, &regionTitle, &page.Profile, &page.RegionDetails, &page.ItemDetails, &page.EventReferences,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrNotFound
@@ -108,18 +108,25 @@ func relatedArticles(ctx context.Context, tx pgx.Tx, articleID domain.ArticleID)
 	const query = `
 		WITH neighbors AS (
 			SELECT to_id AS article_id, kind, label, false AS incoming
-			FROM published_relations WHERE from_id = $1
+			FROM published_relations WHERE from_id = $1 AND kind <> $3
 			UNION ALL
 			SELECT from_id, kind, label, true
-			FROM published_relations WHERE to_id = $1
+			FROM published_relations WHERE to_id = $1 AND kind <> $3
 			UNION ALL
 			SELECT a.id, $2, '', true
 			FROM published_articles a WHERE a.region_id = $1 AND a.kind = 'location'
 			UNION ALL
-			SELECT a.id, $3, '', true
+			SELECT a.id, $3, coalesce(r.label, ''), true
 			FROM published_article_regions membership
 			JOIN published_articles a ON a.id = membership.article_id
+			LEFT JOIN published_relations r ON r.from_id = a.id AND r.to_id = membership.region_id AND r.kind = $3
 			WHERE membership.region_id = $1 AND a.kind = 'event'
+			UNION ALL
+			SELECT membership.region_id, $3, coalesce(r.label, ''), false
+			FROM published_article_regions membership
+			JOIN published_articles a ON a.id = membership.article_id
+			LEFT JOIN published_relations r ON r.from_id = a.id AND r.to_id = membership.region_id AND r.kind = $3
+			WHERE membership.article_id = $1 AND a.kind = 'event'
 		)
 		SELECT a.slug, a.title, a.kind, n.kind, n.label, n.incoming, ` + articleCoverImage + `
 		FROM neighbors n JOIN published_articles a ON a.id = n.article_id

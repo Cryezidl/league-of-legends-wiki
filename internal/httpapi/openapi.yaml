@@ -270,10 +270,11 @@ paths:
                 revision: { type: integer, format: int64, minimum: 1 }
                 field:
                   type: string
-                  description: title, body, region_id, event, marker, links, media, region_details, region_links, item_details.
+                  description: title, body, region_id, event, event_links, marker, links, media, region_details, region_links, item_details.
                 value:
                   description: >-
                     Новое значение целиком. Для region_links передайте links, representative_names и connection_names.
+                    Для event_links передайте links и event_references.
             example: { revision: 1, field: title, value: 'Новое название' }
       responses:
         '200': { $ref: '#/components/responses/ManagedArticle' }
@@ -549,7 +550,7 @@ components:
         - $ref: '#/components/schemas/ArticleCard'
         - type: object
           properties:
-            body: { type: string, description: 'Текст статьи. Для предмета это история.' }
+            body: { type: string, description: 'Текст статьи. Для предмета это история, для события — описание события.' }
             region_id: { type: [integer, 'null'], format: int64, minimum: 1 }
             profile:
               description: Сведения для статьи персонажа. При обновлении пропущенное поле или null сохраняет прежний профиль, пустой объект очищает его.
@@ -575,7 +576,7 @@ components:
                   target_id: { type: integer, format: int64, minimum: 1 }
                   kind:
                     type: string
-                    enum: [character_region, character_relationship, event_participation, event_location, region_representative, region_related_character, region_connection]
+                    enum: [character_region, character_relationship, event_participation, event_location, event_region, region_representative, region_related_character, region_connection]
                   label: { type: string, description: Для event_participation описывает действия участника события. }
                   target_title: { type: string, readOnly: true, description: Название связанной статьи в редакторском ответе. }
             media:
@@ -592,6 +593,10 @@ components:
               properties:
                 time_label: { type: string }
                 order: { type: [integer, 'null'], format: int32 }
+            event_references:
+              type: array
+              description: Регионы, места и участники без статьи. При обновлении черновика отсутствие поля сохраняет текущие записи.
+              items: { $ref: '#/components/schemas/EventReference' }
             marker:
               type: [object, 'null']
               properties:
@@ -751,6 +756,35 @@ components:
             connections:
               type: array
               items: { $ref: '#/components/schemas/ArticleSearchCard' }
+    EventReference:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [event_region, event_location, event_participation] }
+        name: { type: string, minLength: 1 }
+        description: { type: string, description: Действия участника события. }
+    EventPageDetails:
+      type: object
+      required: [regions, locations, participants]
+      properties:
+        regions:
+          type: array
+          description: Явно указанные регионы и регионы опубликованных мест события.
+          items: { $ref: '#/components/schemas/ArticleCard' }
+        locations:
+          type: array
+          items: { $ref: '#/components/schemas/ArticleCard' }
+        references:
+          type: array
+          items: { $ref: '#/components/schemas/EventReference' }
+        participants:
+          type: array
+          items:
+            type: object
+            required: [character, description]
+            properties:
+              character: { $ref: '#/components/schemas/ArticleSearchCard' }
+              description: { type: string, description: Действия персонажа в событии. }
     ArticlePage:
       type: object
       required: [article, body, region, related, media]
@@ -759,6 +793,7 @@ components:
         profile: { $ref: '#/components/schemas/CharacterProfile' }
         region_details: { $ref: '#/components/schemas/RegionPageDetails' }
         item_details: { $ref: '#/components/schemas/ItemDetails' }
+        event_details: { $ref: '#/components/schemas/EventPageDetails' }
         body: { type: string, description: 'Текст статьи. Для предмета это история, для события — описание события.' }
         region:
           oneOf:
