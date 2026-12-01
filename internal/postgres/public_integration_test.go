@@ -24,6 +24,7 @@ func TestPublishedReader(t *testing.T) {
 	applySQL(t, pool, "migrations", "0001_init.sql")
 	applySQL(t, pool, "migrations", "0002_article_media_lookup.sql")
 	applySQL(t, pool, "migrations", "0004_character_profile.sql")
+	applySQL(t, pool, "migrations", "0006_wiki_article_details.sql")
 	applySQL(t, pool, "demo.sql")
 	applySQL(t, pool, "demo.sql")
 	ctx := t.Context()
@@ -169,6 +170,31 @@ func TestPublishedReader(t *testing.T) {
 				}
 			} else if !errors.Is(err, usecase.ErrNotFound) {
 				t.Fatalf("non-public image %q error = %v; want ErrNotFound", storageKey, err)
+			}
+		}
+	})
+
+	t.Run("character search exposes the first published portrait", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO article_media (article_id, media_id, position)
+			SELECT a.id, m.id, CASE WHEN m.storage_key = 'BBBB.png' THEN 0 ELSE 1 END
+			FROM articles a CROSS JOIN media m
+			WHERE a.slug IN ('ashe', 'hidden-character') AND m.storage_key IN ('AAAA.png', 'BBBB.png')`); err != nil {
+			t.Fatal(err)
+		}
+		var first domain.MediaID
+		if err := pool.QueryRow(ctx, "SELECT id FROM media WHERE storage_key = 'BBBB.png'").Scan(&first); err != nil {
+			t.Fatal(err)
+		}
+		cards, err := service.Search(ctx, usecase.ArticleFilter{Kind: domain.KindCharacter})
+		assertSlugs(t, cards, err, "lux", "sylas", "ashe")
+		for _, card := range cards {
+			var want domain.MediaID
+			if card.Slug == "ashe" {
+				want = first
+			}
+			if card.CoverImage != want {
+				t.Fatalf("portrait for %s = %d, want %d", card.Slug, card.CoverImage, want)
 			}
 		}
 	})

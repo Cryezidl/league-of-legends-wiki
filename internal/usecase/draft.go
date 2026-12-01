@@ -3,47 +3,51 @@ package usecase
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"runeterra-wiki/internal/domain"
 )
 
 // DraftLink relates the article being edited to another article. A character
-// owns its links to regions and other characters. An event owns its links to
-// locations and participants. Public views represent participation as a
+// owns its links to regions and other characters. Regions own their curated
+// character links. Events own their links to locations and
+// participants. Public views represent participation as a
 // character-to-event edge.
 type DraftLink struct {
-	TargetID domain.ArticleID
-	Kind     domain.RelationKind
-	Label    string
+	TargetID    domain.ArticleID    `json:"target_id"`
+	Kind        domain.RelationKind `json:"kind"`
+	Label       string              `json:"label"`
+	TargetTitle string              `json:"target_title,omitempty"`
 }
 
 type DraftMedia struct {
-	MediaID  domain.MediaID
-	Caption  string
-	Position int
+	MediaID  domain.MediaID `json:"media_id"`
+	Caption  string         `json:"caption"`
+	Position int            `json:"position"`
 }
 
 type EventTiming struct {
-	TimeLabel string
-	Order     *int
+	TimeLabel string `json:"time_label"`
+	Order     *int   `json:"order"`
 }
 
 type MarkerPosition struct {
-	X float64
-	Y float64
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
 }
 
 type DraftInput struct {
-	Kind     domain.ArticleKind
-	Slug     string
-	Title    string
-	Body     string
-	RegionID *domain.ArticleID
-	Links    []DraftLink
-	Media    []DraftMedia
-	Event    *EventTiming
-	Marker   *MarkerPosition
-	Profile  *domain.CharacterProfile
+	Kind          domain.ArticleKind
+	Slug          string
+	Title         string
+	Body          string
+	RegionID      *domain.ArticleID
+	Links         []DraftLink
+	Media         []DraftMedia
+	Event         *EventTiming
+	Marker        *MarkerPosition
+	Profile       *domain.CharacterProfile
+	RegionDetails *domain.RegionDetails
 }
 
 func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
@@ -88,15 +92,46 @@ func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
 	if err := validateCharacterProfile(article.Kind, input.Profile); err != nil {
 		return ManagedArticle{}, err
 	}
+	if details := input.RegionDetails; details != nil {
+		if article.Kind != domain.KindRegion || (details.SymbolID != nil && *details.SymbolID <= 0) {
+			return ManagedArticle{}, fmt.Errorf("%w: invalid region details", ErrInvalidInput)
+		}
+		normalized := *details
+		normalized.RepresentativeNames, err = normalizeRegionNames(details.RepresentativeNames)
+		if err != nil {
+			return ManagedArticle{}, err
+		}
+		normalized.ConnectionNames, err = normalizeRegionNames(details.ConnectionNames)
+		if err != nil {
+			return ManagedArticle{}, err
+		}
+		input.RegionDetails = &normalized
+	}
 
 	return ManagedArticle{
-		Article: article,
-		Links:   input.Links,
-		Media:   input.Media,
-		Event:   input.Event,
-		Marker:  input.Marker,
-		Profile: input.Profile,
+		Article:       article,
+		Links:         input.Links,
+		Media:         input.Media,
+		Event:         input.Event,
+		Marker:        input.Marker,
+		Profile:       input.Profile,
+		RegionDetails: input.RegionDetails,
 	}, nil
+}
+
+func normalizeRegionNames(names []string) ([]string, error) {
+	var result []string
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		key := strings.ToLower(name)
+		if name == "" || seen[key] {
+			return nil, fmt.Errorf("%w: region references need distinct names", ErrInvalidInput)
+		}
+		seen[key] = true
+		result = append(result, name)
+	}
+	return result, nil
 }
 
 func validateDraftLinks(article domain.Article, links []DraftLink) error {
@@ -112,15 +147,30 @@ func validateDraftLinks(article domain.Article, links []DraftLink) error {
 			ownerKind = domain.KindCharacter
 		case domain.RelationEventParticipation, domain.RelationEventLocation:
 			ownerKind = domain.KindEvent
+		case domain.RelationRegionRepresentative, domain.RelationRegionRelatedCharacter, domain.RelationRegionConnection:
+			ownerKind = domain.KindRegion
 		}
 		if ownerKind != article.Kind || link.TargetID <= 0 || link.TargetID == article.ID {
 			return fmt.Errorf("%w: invalid article link", ErrInvalidInput)
 		}
-		key := linkKey{target: link.TargetID, kind: link.Kind}
+		kind := link.Kind
+		if kind == domain.RelationRegionRelatedCharacter {
+			kind = domain.RelationRegionConnection
+		}
+		key := linkKey{target: link.TargetID, kind: kind}
 		if _, exists := seen[key]; exists {
 			return fmt.Errorf("%w: duplicate article link", ErrInvalidInput)
 		}
 		seen[key] = struct{}{}
+	}
+	if article.Kind == domain.KindRegion {
+		for _, link := range links {
+			if link.Kind == domain.RelationRegionRepresentative {
+				if _, exists := seen[linkKey{target: link.TargetID, kind: domain.RelationRegionConnection}]; exists {
+					return fmt.Errorf("%w: a region character cannot be listed in both groups", ErrInvalidInput)
+				}
+			}
+		}
 	}
 	return nil
 }

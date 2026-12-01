@@ -52,7 +52,7 @@ func (s *Store) ListByStatus(ctx context.Context, status domain.ArticleStatus, p
 func (s *Store) Find(ctx context.Context, id domain.ArticleID) (usecase.ManagedArticle, error) {
 	const query = `
 		SELECT a.id, a.kind, a.slug, a.title, a.body, a.status, a.review_note, a.region_id, a.revision,
-		       e.time_label, e.timeline_order, m.x, m.y, a.character_profile
+		       e.time_label, e.timeline_order, m.x, m.y, a.character_profile, a.region_details
 		FROM articles a
 		LEFT JOIN event_details e ON e.article_id = a.id
 		LEFT JOIN map_markers m ON m.article_id = a.id
@@ -66,7 +66,7 @@ func (s *Store) Find(ctx context.Context, id domain.ArticleID) (usecase.ManagedA
 		var x, y *float64
 		err := tx.QueryRow(ctx, query, id).Scan(
 			&a.ID, &a.Kind, &a.Slug, &a.Title, &a.Body, &a.Status, &a.ReviewNote, &a.RegionID, &item.Revision,
-			&timeLabel, &order, &x, &y, &item.Profile,
+			&timeLabel, &order, &x, &y, &item.Profile, &item.RegionDetails,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrNotFound
@@ -90,12 +90,13 @@ func (s *Store) Find(ctx context.Context, id domain.ArticleID) (usecase.ManagedA
 
 func (s *Store) InsertDraft(ctx context.Context, draft usecase.ManagedArticle) (usecase.ManagedArticle, error) {
 	const query = `
-		INSERT INTO articles (kind, slug, title, body, region_id, character_profile)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO articles (kind, slug, title, body, region_id, character_profile, region_details)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, revision, status, review_note`
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		a := &draft.Article
-		if err := tx.QueryRow(ctx, query, a.Kind, a.Slug, a.Title, a.Body, a.RegionID, draft.Profile).
+		if err := tx.QueryRow(ctx, query, a.Kind, a.Slug, a.Title, a.Body, a.RegionID,
+			draft.Profile, draft.RegionDetails).
 			Scan(&a.ID, &draft.Revision, &a.Status, &a.ReviewNote); err != nil {
 			return err
 		}
@@ -107,19 +108,27 @@ func (s *Store) InsertDraft(ctx context.Context, draft usecase.ManagedArticle) (
 	return draft, nil
 }
 
-func (s *Store) UpdateDraft(ctx context.Context, draft usecase.ManagedArticle) (usecase.ManagedArticle, error) {
+func (s *Store) UpdateArticle(ctx context.Context, draft usecase.ManagedArticle, previousKind domain.ArticleKind) (usecase.ManagedArticle, error) {
 	const query = `
 		UPDATE articles
-		SET slug = $3, title = $4, body = $5, region_id = $6, revision = revision + 1,
-		    character_profile = coalesce(
+		SET slug = $3, title = $4, body = $5, region_id = $6, kind = $7, revision = revision + 1,
+		    character_profile = CASE WHEN $7 = 'character' THEN coalesce(
 		        $8::jsonb || CASE WHEN character_profile ? '_legacy'
 		            THEN jsonb_build_object('_legacy', character_profile->'_legacy') ELSE '{}' END,
-		        character_profile)
-		WHERE id = $1 AND revision = $2 AND status = 'draft' AND kind = $7
+		        character_profile) ELSE NULL END,
+		    region_details = $11
+		WHERE id = $1 AND revision = $2 AND status = $9 AND status IN ('draft', 'published') AND kind = $10
+		  AND (status = 'draft' OR kind = $7)
 		RETURNING revision, status, review_note, character_profile`
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		a := &draft.Article
-		err := tx.QueryRow(ctx, query, a.ID, draft.Revision, a.Slug, a.Title, a.Body, a.RegionID, a.Kind, draft.Profile).
+		if previousKind != a.Kind {
+			if err := lockDraftForKindChange(ctx, tx, a.ID, draft.Revision); err != nil {
+				return err
+			}
+		}
+		err := tx.QueryRow(ctx, query, a.ID, draft.Revision, a.Slug, a.Title, a.Body, a.RegionID, a.Kind, draft.Profile,
+			a.Status, previousKind, draft.RegionDetails).
 			Scan(&draft.Revision, &a.Status, &a.ReviewNote, &draft.Profile)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrConflict
@@ -130,9 +139,33 @@ func (s *Store) UpdateDraft(ctx context.Context, draft usecase.ManagedArticle) (
 		return writeDraftContent(ctx, tx, draft, true)
 	})
 	if err != nil {
-		return usecase.ManagedArticle{}, fmt.Errorf("update draft: %w", constraintError(err))
+		return usecase.ManagedArticle{}, fmt.Errorf("update article: %w", constraintError(err))
 	}
 	return draft, nil
+}
+
+func lockDraftForKindChange(ctx context.Context, tx pgx.Tx, id domain.ArticleID, revision int64) error {
+	var locked domain.ArticleID
+	err := tx.QueryRow(ctx, `
+		SELECT id FROM articles
+		WHERE id = $1 AND revision = $2 AND status = 'draft'
+		FOR UPDATE`, id, revision).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return usecase.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	var referenced bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM article_relations WHERE target_article_id = $1)
+		    OR EXISTS (SELECT 1 FROM articles WHERE region_id = $1)`, id).Scan(&referenced); err != nil {
+		return err
+	}
+	if referenced {
+		return usecase.ErrDraftKindInUse
+	}
+	return nil
 }
 
 func (s *Store) UpdateReview(ctx context.Context, id domain.ArticleID, revision int64, status domain.ArticleStatus, note string) error {
@@ -177,6 +210,8 @@ func constraintError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
+		case "40P01":
+			return usecase.ErrConflict
 		case "23505":
 			if pgErr.ConstraintName == "articles_slug_key" {
 				return fmt.Errorf("%w: article slug already exists", usecase.ErrInvalidInput)

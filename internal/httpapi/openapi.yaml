@@ -32,7 +32,7 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: { $ref: '#/components/schemas/ArticleCard' }
+                    items: { $ref: '#/components/schemas/ArticleSearchCard' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '500': { $ref: '#/components/responses/ServerError' }
   /api/articles/{slug}:
@@ -221,6 +221,7 @@ paths:
     put:
       operationId: editDraft
       summary: Сохранить полное содержимое черновика и заменить его вложения и связи
+      description: Тип черновика можно изменить, пока на него не ссылаются другие статьи.
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -230,6 +231,50 @@ paths:
               allOf:
                 - $ref: '#/components/schemas/DraftBody'
                 - $ref: '#/components/schemas/RevisionPayload'
+      responses:
+        '200': { $ref: '#/components/responses/ManagedArticle' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/editorial/published/{slug}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getPublishedArticleForEdit
+      summary: Получить данные и номер редакции опубликованной статьи
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/ManagedArticle' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: editPublishedArticleField
+      summary: Сохранить одно поле опубликованной статьи
+      description: Доступно редактору. Адрес и статус статьи сохраняются. Новое значение сразу доступно читателям.
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, field, value]
+              properties:
+                revision: { type: integer, format: int64, minimum: 1 }
+                field:
+                  type: string
+                  description: title, body, region_id, event, marker, links, media, region_details, region_links.
+                value:
+                  description: >-
+                    Новое значение целиком. Для region_links передайте links, representative_names и connection_names.
+            example: { revision: 1, field: title, value: 'Новое название' }
       responses:
         '200': { $ref: '#/components/responses/ManagedArticle' }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -321,7 +366,7 @@ paths:
       - $ref: '#/components/parameters/MediaId'
     get:
       operationId: previewEditorialImage
-      summary: Открыть иллюстрацию черновика или статьи на проверке
+      summary: Открыть иллюстрацию статьи, доступной для проверки или редактирования
       security: [{ sessionCookie: [] }]
       responses:
         '200':
@@ -504,12 +549,17 @@ components:
         - $ref: '#/components/schemas/ArticleCard'
         - type: object
           properties:
-            body: { type: string }
+            body: { type: string, description: 'Текст статьи.' }
             region_id: { type: [integer, 'null'], format: int64, minimum: 1 }
             profile:
               description: Сведения для статьи персонажа. При обновлении пропущенное поле или null сохраняет прежний профиль, пустой объект очищает его.
               anyOf:
                 - $ref: '#/components/schemas/CharacterProfile'
+                - type: 'null'
+            region_details:
+              description: Поля региона. При обновлении черновика отсутствие поля или null сохраняет прежние данные, пустой объект очищает поля.
+              anyOf:
+                - $ref: '#/components/schemas/RegionDetails'
                 - type: 'null'
             links:
               type: array
@@ -518,8 +568,11 @@ components:
                 required: [target_id, kind]
                 properties:
                   target_id: { type: integer, format: int64, minimum: 1 }
-                  kind: { type: string, enum: [character_region, character_relationship, event_participation, event_location] }
-                  label: { type: string }
+                  kind:
+                    type: string
+                    enum: [character_region, character_relationship, event_participation, event_location, region_representative, region_related_character, region_connection]
+                  label: { type: string, description: Для event_participation описывает действия участника события. }
+                  target_title: { type: string, readOnly: true, description: Название связанной статьи в редакторском ответе. }
             media:
               type: array
               items:
@@ -568,6 +621,12 @@ components:
         slug: { type: string }
         title: { type: string }
         kind: { $ref: '#/components/schemas/ArticleKind' }
+    ArticleSearchCard:
+      allOf:
+        - $ref: '#/components/schemas/ArticleCard'
+        - type: object
+          properties:
+            image_url: { type: string, description: Путь к первой иллюстрации персонажа. }
     CharacterProfile:
       type: object
       additionalProperties: false
@@ -650,13 +709,46 @@ components:
       properties:
         name: { type: string }
         slug: { type: string, description: Адрес статьи. Ссылка отображается, если статья опубликована. }
+    RegionDetails:
+      type: object
+      properties:
+        symbol_id: { type: integer, format: int64, minimum: 1, description: Идентификатор загруженного изображения. }
+        summary: { type: string, description: Краткое описание. Если поле отсутствует, используется текст статьи. }
+        history: { type: string }
+        geography: { type: string }
+        culture: { type: string }
+        representative_names:
+          type: array
+          description: Имена представителей без прикреплённой статьи.
+          items: { type: string, minLength: 1 }
+        connection_names:
+          type: array
+          description: Названия связей без прикреплённой статьи.
+          items: { type: string, minLength: 1 }
+    RegionPageDetails:
+      allOf:
+        - $ref: '#/components/schemas/RegionDetails'
+        - type: object
+          required: [summary, representatives, related_characters, connections]
+          properties:
+            symbol_url: { type: string, description: Путь к изображению символа. }
+            representatives:
+              type: array
+              items: { $ref: '#/components/schemas/ArticleSearchCard' }
+            related_characters:
+              type: array
+              items: { $ref: '#/components/schemas/ArticleSearchCard' }
+            connections:
+              type: array
+              items: { $ref: '#/components/schemas/ArticleSearchCard' }
     ArticlePage:
       type: object
       required: [article, body, region, related, media]
       properties:
         article: { $ref: '#/components/schemas/ArticleCard' }
         profile: { $ref: '#/components/schemas/CharacterProfile' }
-        body: { type: string }
+        region_details: { $ref: '#/components/schemas/RegionPageDetails' }
+        body: { type: string, description: 'Текст статьи. Для предмета это история, для события — описание события.' }
         region:
           oneOf:
             - $ref: '#/components/schemas/ArticleCard'
@@ -674,7 +766,7 @@ components:
         article: { $ref: '#/components/schemas/ArticleCard' }
         kind:
           type: string
-          enum: [character_region, character_relationship, event_participation, event_location, location_region, event_region]
+          enum: [character_region, character_relationship, event_participation, event_location, location_region, event_region, region_representative, region_related_character, region_connection]
         label: { type: string }
         incoming: { type: boolean, description: Связанная статья является источником связи }
     MediaItem:

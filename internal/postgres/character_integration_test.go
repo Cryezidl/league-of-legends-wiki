@@ -17,6 +17,7 @@ func TestCharacterProfileWorkflow(t *testing.T) {
 	for range 2 {
 		applySQL(t, pool, "migrations", "0004_character_profile.sql")
 		applySQL(t, pool, "migrations", "0005_character_profile_cleanup.sql")
+		applySQL(t, pool, "migrations", "0006_wiki_article_details.sql")
 		applySQL(t, pool, "character_demo.sql")
 	}
 	ctx := t.Context()
@@ -109,6 +110,7 @@ func TestCharacterProfileCleanup(t *testing.T) {
 	for range 2 {
 		applySQL(t, pool, "migrations", "0005_character_profile_cleanup.sql")
 	}
+	applySQL(t, pool, "migrations", "0006_wiki_article_details.sql")
 	store := postgres.New(pool)
 	page, err := usecase.NewPublic(store).Article(ctx, "old-profile")
 	if err != nil {

@@ -42,9 +42,10 @@ type TimelineFilter struct {
 }
 
 type ArticleCard struct {
-	Slug  string
-	Title string
-	Kind  domain.ArticleKind
+	Slug       string
+	Title      string
+	Kind       domain.ArticleKind
+	CoverImage domain.MediaID
 }
 
 type RelatedArticle struct {
@@ -61,12 +62,13 @@ type MediaItem struct {
 }
 
 type ArticlePage struct {
-	Article ArticleCard
-	Body    string
-	Region  *ArticleCard
-	Related []RelatedArticle
-	Media   []MediaItem
-	Profile *domain.CharacterProfile
+	Article       ArticleCard
+	Body          string
+	Region        *ArticleCard
+	Related       []RelatedArticle
+	Media         []MediaItem
+	Profile       *domain.CharacterProfile
+	RegionDetails *domain.RegionDetails
 }
 
 type TimelineEntry struct {

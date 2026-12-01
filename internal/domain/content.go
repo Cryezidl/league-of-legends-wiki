@@ -12,32 +12,31 @@ const (
 	// RelationEventParticipation connects a character to an event.
 	RelationEventParticipation RelationKind = "event_participation"
 	// RelationEventLocation connects an event to a location.
-	RelationEventLocation RelationKind = "event_location"
-	// RelationLocationRegion and RelationEventRegion describe derived links in public views.
+	RelationEventLocation          RelationKind = "event_location"
+	RelationRegionRepresentative   RelationKind = "region_representative"
+	RelationRegionRelatedCharacter RelationKind = "region_related_character"
+	RelationRegionConnection       RelationKind = "region_connection"
+	// RelationEventRegion describes a derived link in public views.
+	RelationEventRegion RelationKind = "event_region"
+	// RelationLocationRegion describes a derived link in public views.
 	RelationLocationRegion RelationKind = "location_region"
-	RelationEventRegion    RelationKind = "event_region"
 )
 
-type ArticleRelation struct {
-	FromArticleID ArticleID
-	ToArticleID   ArticleID
-	Kind          RelationKind
-	Label         string
-}
-
-type EventDetails struct {
-	ArticleID ArticleID
-	TimeLabel string
-	// TimelineOrder is nil when the event's place in the chronology is unknown.
-	TimelineOrder *int
+type RegionDetails struct {
+	SymbolID            *MediaID `json:"symbol_id,omitempty"`
+	Summary             *string  `json:"summary,omitempty"`
+	History             string   `json:"history,omitempty"`
+	Geography           string   `json:"geography,omitempty"`
+	Culture             string   `json:"culture,omitempty"`
+	RepresentativeNames []string `json:"representative_names,omitempty"`
+	ConnectionNames     []string `json:"connection_names,omitempty"`
 }
 
 var ErrInvalidMapCoordinates = errors.New("map coordinates must be between 0 and 1")
 
 type MapMarker struct {
-	ArticleID ArticleID
-	X         float64
-	Y         float64
+	X float64
+	Y float64
 }
 
 func (m MapMarker) ValidateCoordinates() error {
@@ -64,11 +63,4 @@ type MediaAsset struct {
 
 	StorageKey     string
 	YouTubeVideoID string
-}
-
-type ArticleMedia struct {
-	ArticleID ArticleID
-	MediaID   MediaID
-	Caption   string
-	Position  int
 }

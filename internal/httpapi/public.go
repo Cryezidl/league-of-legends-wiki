@@ -56,11 +56,11 @@ func (h publicHandler) search(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	items := make([]articleCard, 0, len(cards))
+	items := make([]articleSearchCard, 0, len(cards))
 	for _, card := range cards {
-		items = append(items, articleCard(card))
+		items = append(items, imageCardResponse(card))
 	}
-	writeJSON(w, http.StatusOK, itemList[articleCard]{Items: items})
+	writeJSON(w, http.StatusOK, itemList[articleSearchCard]{Items: items})
 }
 
 func (h publicHandler) article(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +87,7 @@ func (h publicHandler) timeline(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]timelineEntry, 0, len(timeline))
 	for _, entry := range timeline {
-		items = append(items, timelineEntry{Article: articleCard(entry.Article), TimeLabel: entry.TimeLabel, Order: entry.Order})
+		items = append(items, timelineEntry{Article: cardResponse(entry.Article), TimeLabel: entry.TimeLabel, Order: entry.Order})
 	}
 	writeJSON(w, http.StatusOK, itemList[timelineEntry]{Items: items})
 }
@@ -105,7 +105,7 @@ func (h publicHandler) mapPoints(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]mapPoint, 0, len(points))
 	for _, point := range points {
-		items = append(items, mapPoint{Article: articleCard(point.Article), X: point.X, Y: point.Y})
+		items = append(items, mapPoint{Article: cardResponse(point.Article), X: point.X, Y: point.Y})
 	}
 	writeJSON(w, http.StatusOK, itemList[mapPoint]{Items: items})
 }
@@ -148,6 +148,8 @@ func serveImage(w http.ResponseWriter, r *http.Request, images ImageReader, key 
 		w.Header().Set("Content-Type", "image/gif")
 	case strings.HasSuffix(key, ".png"):
 		w.Header().Set("Content-Type", "image/png")
+	case strings.HasSuffix(key, ".webp"):
+		w.Header().Set("Content-Type", "image/webp")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, key, info.ModTime(), file)
@@ -180,9 +182,11 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, usecase.ErrBiographyEvent):
 		status, message = http.StatusBadRequest, "biography event must be a published event article"
+	case errors.Is(err, localmedia.ErrInvalidImage):
+		status, message = http.StatusBadRequest, "unsupported or damaged image"
 	case errors.Is(err, usecase.ErrInvalidInput), errors.Is(err, domain.ErrInvalidArticleKind),
 		errors.Is(err, domain.ErrArticleIdentity), errors.Is(err, domain.ErrInvalidMapCoordinates),
-		errors.Is(err, domain.ErrReviewNoteRequired), errors.Is(err, localmedia.ErrInvalidImage):
+		errors.Is(err, domain.ErrReviewNoteRequired):
 		status, message = http.StatusBadRequest, "invalid request"
 	case errors.Is(err, usecase.ErrUnauthenticated):
 		status, message = http.StatusUnauthorized, "authentication required or credentials invalid"
@@ -192,6 +196,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, message = http.StatusNotFound, "resource not found"
 	case errors.Is(err, usecase.ErrConflict):
 		status, message = http.StatusConflict, "article revision changed"
+	case errors.Is(err, usecase.ErrDraftKindInUse):
+		status, message = http.StatusConflict, "draft type is used by other articles"
 	case errors.Is(err, domain.ErrInvalidTransition):
 		status, message = http.StatusConflict, "article status does not allow this action"
 	case errors.As(err, &maxErr), errors.Is(err, localmedia.ErrImageTooLarge):

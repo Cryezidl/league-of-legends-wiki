@@ -22,11 +22,19 @@ func New(pool *pgxpool.Pool) *Store {
 
 var _ usecase.PublishedReader = (*Store)(nil)
 
+const articleCoverImage = `coalesce(CASE WHEN a.kind = 'character' THEN (
+	SELECT am.media_id
+	FROM article_media am JOIN media m ON m.id = am.media_id
+	WHERE am.article_id = a.id AND m.kind = 'image'
+	ORDER BY am.position, am.media_id
+	LIMIT 1
+) END, 0)`
+
 func (s *Store) SearchPublished(ctx context.Context, filter usecase.ArticleFilter) ([]usecase.ArticleCard, error) {
 	const query = `
 		WITH input AS (SELECT lower($1::text COLLATE pg_catalog.pg_unicode_fast) AS literal),
 		search AS (SELECT literal, websearch_to_tsquery('pg_catalog.russian', literal) AS terms FROM input)
-		SELECT a.slug, a.title, a.kind
+		SELECT a.slug, a.title, a.kind, ` + articleCoverImage + `
 		FROM published_articles a CROSS JOIN search
 		WHERE (search.literal = '' OR a.search_document @@ search.terms
 		       OR strpos(lower(a.title COLLATE pg_catalog.pg_unicode_fast), search.literal) > 0
@@ -46,7 +54,7 @@ func (s *Store) SearchPublished(ctx context.Context, filter usecase.ArticleFilte
 	}
 	cards, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (usecase.ArticleCard, error) {
 		var card usecase.ArticleCard
-		err := row.Scan(&card.Slug, &card.Title, &card.Kind)
+		err := row.Scan(&card.Slug, &card.Title, &card.Kind, &card.CoverImage)
 		return card, err
 	})
 	if err != nil {
@@ -61,7 +69,8 @@ func (s *Store) PublishedArticle(ctx context.Context, slug string) (usecase.Arti
 	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err := pgx.BeginTxFunc(ctx, s.pool, options, func(tx pgx.Tx) error {
 		const query = `
-			SELECT a.id, a.slug, a.title, a.kind, a.body, region.slug, region.title, details.character_profile
+			SELECT a.id, a.slug, a.title, a.kind, a.body, region.slug, region.title,
+			       details.character_profile, details.region_details
 			FROM published_articles a
 			JOIN articles details ON details.id = a.id
 			LEFT JOIN published_articles region ON region.id = a.region_id AND region.kind = 'region'
@@ -70,7 +79,7 @@ func (s *Store) PublishedArticle(ctx context.Context, slug string) (usecase.Arti
 		var regionSlug, regionTitle *string
 		err := tx.QueryRow(ctx, query, slug).Scan(
 			&id, &page.Article.Slug, &page.Article.Title, &page.Article.Kind, &page.Body,
-			&regionSlug, &regionTitle, &page.Profile,
+			&regionSlug, &regionTitle, &page.Profile, &page.RegionDetails,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrNotFound
@@ -112,7 +121,7 @@ func relatedArticles(ctx context.Context, tx pgx.Tx, articleID domain.ArticleID)
 			JOIN published_articles a ON a.id = membership.article_id
 			WHERE membership.region_id = $1 AND a.kind = 'event'
 		)
-		SELECT a.slug, a.title, a.kind, n.kind, n.label, n.incoming
+		SELECT a.slug, a.title, a.kind, n.kind, n.label, n.incoming, ` + articleCoverImage + `
 		FROM neighbors n JOIN published_articles a ON a.id = n.article_id
 		ORDER BY a.kind, lower(a.title), a.id, n.kind, n.incoming`
 	rows, err := tx.Query(ctx, query, articleID, domain.RelationLocationRegion, domain.RelationEventRegion)
@@ -121,7 +130,7 @@ func relatedArticles(ctx context.Context, tx pgx.Tx, articleID domain.ArticleID)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (usecase.RelatedArticle, error) {
 		var item usecase.RelatedArticle
-		err := row.Scan(&item.Article.Slug, &item.Article.Title, &item.Article.Kind, &item.Kind, &item.Label, &item.Incoming)
+		err := row.Scan(&item.Article.Slug, &item.Article.Title, &item.Article.Kind, &item.Kind, &item.Label, &item.Incoming, &item.Article.CoverImage)
 		return item, err
 	})
 }
@@ -210,7 +219,7 @@ func (s *Store) PublishedImageKey(ctx context.Context, id domain.MediaID) (strin
 		SELECT m.storage_key FROM media m
 		WHERE m.id = $1 AND m.kind = 'image' AND (
 			EXISTS (SELECT 1 FROM article_media am JOIN published_articles a ON a.id = am.article_id WHERE am.media_id = m.id)
-			OR EXISTS (SELECT 1 FROM articles a WHERE a.status = 'published' AND (` + profileImageReference + `))
+			OR EXISTS (SELECT 1 FROM articles a WHERE a.status = 'published' AND (` + articleImageReference + `))
 		)`
 	var key string
 	err := s.pool.QueryRow(ctx, query, id).Scan(&key)

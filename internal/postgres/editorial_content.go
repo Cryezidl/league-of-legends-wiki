@@ -11,10 +11,11 @@ import (
 	"runeterra-wiki/internal/usecase"
 )
 
-// profileImageReference is shared by the public and editorial image lookups.
-const profileImageReference = `
+// articleImageReference is shared by the public and editorial image lookups.
+const articleImageReference = `
 		a.character_profile @> jsonb_build_object('abilities', jsonb_build_array(jsonb_build_object('image_id', m.id)))
-		OR a.character_profile @> jsonb_build_object('biography', jsonb_build_array(jsonb_build_object('image_id', m.id)))`
+		OR a.character_profile @> jsonb_build_object('biography', jsonb_build_array(jsonb_build_object('image_id', m.id)))
+		OR a.region_details @> jsonb_build_object('symbol_id', m.id)`
 
 func (s *Store) FindAttachment(ctx context.Context, id domain.ArticleID, mediaID domain.MediaID, status domain.ArticleStatus) (domain.MediaAsset, error) {
 	const query = `
@@ -22,7 +23,7 @@ func (s *Store) FindAttachment(ctx context.Context, id domain.ArticleID, mediaID
 		FROM articles a CROSS JOIN media m
 		WHERE a.id = $1 AND m.id = $2 AND a.status = $3
 		  AND (EXISTS (SELECT 1 FROM article_media am WHERE am.article_id = a.id AND am.media_id = m.id)
-		       OR (m.kind = 'image' AND (` + profileImageReference + `)))`
+		       OR (m.kind = 'image' AND (` + articleImageReference + `)))`
 	var asset domain.MediaAsset
 	err := s.pool.QueryRow(ctx, query, id, mediaID, status).Scan(
 		&asset.ID, &asset.Kind, &asset.Title, &asset.SourceURL, &asset.StorageKey, &asset.YouTubeVideoID,
@@ -38,15 +39,16 @@ func (s *Store) FindAttachment(ctx context.Context, id domain.ArticleID, mediaID
 
 func readDraftAttachments(ctx context.Context, tx pgx.Tx, item *usecase.ManagedArticle) error {
 	const linksQuery = `
-		SELECT target_article_id, kind, label FROM article_relations
-		WHERE owner_article_id = $1 ORDER BY kind, target_article_id`
+		SELECT r.target_article_id, r.kind, r.label, target.title
+		FROM article_relations r JOIN articles target ON target.id = r.target_article_id
+		WHERE r.owner_article_id = $1 ORDER BY r.kind, r.target_article_id`
 	rows, err := tx.Query(ctx, linksQuery, item.Article.ID)
 	if err != nil {
 		return err
 	}
 	item.Links, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (usecase.DraftLink, error) {
 		var link usecase.DraftLink
-		err := row.Scan(&link.TargetID, &link.Kind, &link.Label)
+		err := row.Scan(&link.TargetID, &link.Kind, &link.Label, &link.TargetTitle)
 		return link, err
 	})
 	if err != nil {
@@ -75,7 +77,7 @@ func writeDraftContent(ctx context.Context, tx pgx.Tx, draft usecase.ManagedArti
 	if err := validateBiographyEvents(ctx, tx, draft.Profile); err != nil {
 		return err
 	}
-	if err := validateProfileImages(ctx, tx, draft.Profile); err != nil {
+	if err := validateArticleImages(ctx, tx, draft); err != nil {
 		return err
 	}
 	id := draft.Article.ID
@@ -112,20 +114,22 @@ func writeDraftContent(ctx context.Context, tx pgx.Tx, draft usecase.ManagedArti
 	return tx.SendBatch(ctx, &batch).Close()
 }
 
-func validateProfileImages(ctx context.Context, tx pgx.Tx, profile *domain.CharacterProfile) error {
-	if profile == nil {
-		return nil
-	}
+func validateArticleImages(ctx context.Context, tx pgx.Tx, draft usecase.ManagedArticle) error {
 	var ids []int64
-	for _, ability := range profile.Abilities {
-		if ability.ImageID != nil {
-			ids = append(ids, int64(*ability.ImageID))
+	if profile := draft.Profile; profile != nil {
+		for _, ability := range profile.Abilities {
+			if ability.ImageID != nil {
+				ids = append(ids, int64(*ability.ImageID))
+			}
+		}
+		for _, stage := range profile.Biography {
+			if stage.ImageID != nil {
+				ids = append(ids, int64(*stage.ImageID))
+			}
 		}
 	}
-	for _, stage := range profile.Biography {
-		if stage.ImageID != nil {
-			ids = append(ids, int64(*stage.ImageID))
-		}
+	if region := draft.RegionDetails; region != nil && region.SymbolID != nil {
+		ids = append(ids, int64(*region.SymbolID))
 	}
 	if len(ids) == 0 {
 		return nil
@@ -140,7 +144,7 @@ func validateProfileImages(ctx context.Context, tx pgx.Tx, profile *domain.Chara
 		return err
 	}
 	if invalid {
-		return fmt.Errorf("%w: profile illustration must be a stored image", usecase.ErrInvalidInput)
+		return fmt.Errorf("%w: article illustration must be a stored image", usecase.ErrInvalidInput)
 	}
 	return nil
 }
@@ -185,10 +189,13 @@ func validateArticleReferences(ctx context.Context, tx pgx.Tx, draft usecase.Man
 		switch link.Kind {
 		case domain.RelationCharacterRegion:
 			kind = domain.KindRegion
-		case domain.RelationCharacterRelationship, domain.RelationEventParticipation:
+		case domain.RelationCharacterRelationship, domain.RelationEventParticipation,
+			domain.RelationRegionRepresentative, domain.RelationRegionRelatedCharacter:
 			kind = domain.KindCharacter
 		case domain.RelationEventLocation:
 			kind = domain.KindLocation
+		case domain.RelationRegionConnection:
+			// A general region connection can target any article kind.
 		default:
 			return fmt.Errorf("%w: unknown article link kind", usecase.ErrInvalidInput)
 		}
@@ -199,11 +206,16 @@ func validateArticleReferences(ctx context.Context, tx pgx.Tx, draft usecase.Man
 		return nil
 	}
 
+	// Lock targets before checking their kinds so they cannot change before the new references commit.
+	if _, err := tx.Exec(ctx, "SELECT id FROM articles WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE", ids); err != nil {
+		return err
+	}
+
 	const query = `
 		SELECT expected.id, expected.kind
 		FROM unnest($1::bigint[], $2::text[]) AS expected(id, kind)
 		LEFT JOIN articles a ON a.id = expected.id
-		WHERE a.kind IS DISTINCT FROM expected.kind
+		WHERE a.id IS NULL OR (expected.kind <> '' AND a.kind <> expected.kind)
 		LIMIT 1`
 	var invalidID domain.ArticleID
 	var expectedKind domain.ArticleKind
@@ -213,6 +225,9 @@ func validateArticleReferences(ctx context.Context, tx pgx.Tx, draft usecase.Man
 	}
 	if err != nil {
 		return err
+	}
+	if expectedKind == "" {
+		return fmt.Errorf("%w: referenced article %d does not exist", usecase.ErrInvalidInput, invalidID)
 	}
 	return fmt.Errorf("%w: expected a %s article for reference %d", usecase.ErrInvalidInput, expectedKind, invalidID)
 }

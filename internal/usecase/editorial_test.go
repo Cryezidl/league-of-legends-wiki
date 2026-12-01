@@ -92,8 +92,8 @@ func (m *editorialMemory) InsertDraft(_ context.Context, draft ManagedArticle) (
 	return draft, nil
 }
 
-func (m *editorialMemory) UpdateDraft(_ context.Context, draft ManagedArticle) (ManagedArticle, error) {
-	if m.item.Revision != draft.Revision || m.item.Article.Status != domain.StatusDraft {
+func (m *editorialMemory) UpdateArticle(_ context.Context, draft ManagedArticle, _ domain.ArticleKind) (ManagedArticle, error) {
+	if m.item.Revision != draft.Revision || m.item.Article.Status != draft.Article.Status {
 		return ManagedArticle{}, ErrConflict
 	}
 	draft.Revision++

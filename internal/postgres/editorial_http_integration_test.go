@@ -27,6 +27,8 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	applySQL(t, pool, "migrations", "0003_auth.sql")
 	applySQL(t, pool, "migrations", "0004_character_profile.sql")
 	applySQL(t, pool, "demo.sql")
+	applySQL(t, pool, "character_demo.sql")
+	applySQL(t, pool, "migrations", "0006_wiki_article_details.sql")
 	store := postgres.New(pool)
 	auth := usecase.NewAuth(store)
 	const editorPassword = "editor-test-password"
@@ -160,6 +162,146 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	if response.Header.Get("Content-Type") != "image/png" {
 		t.Fatalf("public image type = %q", response.Header.Get("Content-Type"))
 	}
+
+	const editURL = "/api/editorial/published/editorial-http-location"
+	editor.json(http.MethodGet, "/api/editorial/published/demo-unpublished-event", "", 404, nil)
+	anonymous.json(http.MethodGet, editURL, "", 401, nil)
+	moderator.json(http.MethodGet, editURL, "", 403, nil)
+	var editing article
+	editor.json(http.MethodGet, editURL, "", 200, &editing)
+	editor.json(http.MethodGet, privateImage, "", 200, nil)
+	patch := fmt.Sprintf(`{"revision":%d,"field":"body","value":"Public edit"}`, editing.Revision)
+	anonymous.json(http.MethodPatch, editURL, patch, 401, nil)
+	moderator.json(http.MethodPatch, editURL, patch, 403, nil)
+	editor.do(http.MethodPatch, editURL, "application/json", strings.NewReader(patch), "https://other.example", 403)
+	var saved article
+	editor.json(http.MethodPatch, editURL, patch, 200, &saved)
+	if saved.Status != "published" || saved.ID != editing.ID || saved.Revision != editing.Revision+1 {
+		t.Fatalf("invalid published edit: %+v", saved)
+	}
+	editor.json(http.MethodPatch, editURL, patch, 409, nil)
+	editor.json(http.MethodPatch, editURL, fmt.Sprintf(`{"revision":%d,"field":"slug","value":"new-address"}`, saved.Revision), 400, nil)
+	anonymous.json(http.MethodGet, publicURL, "", 200, &published)
+	if published.Body != "Public edit" {
+		t.Fatalf("public edit was not persisted: %+v", published)
+	}
+	anonymous.json(http.MethodGet, imageURL, "", 200, nil)
+
+	moderator.json(http.MethodGet, articles, "", 200, &queue)
+	if len(queue.Items) != 0 {
+		t.Fatalf("published edit entered moderation: %+v", queue.Items)
+	}
+
+	var sample resourceID
+	editor.json(http.MethodGet, "/api/editorial/references/demo-unpublished-event", "", 200, &sample)
+	samplePath := fmt.Sprintf("%s/%d", articles, sample.ID)
+	editor.json(http.MethodGet, samplePath, "", 200, &draft)
+	characterBody := fmt.Sprintf(`{"revision":%d,"kind":"character","slug":"demo-character",
+		"title":"New character","body":"Biography","profile":{"full_name":"New character"}}`, draft.Revision)
+	editor.json(http.MethodPut, samplePath, characterBody, 200, &saved)
+	if saved.ID != sample.ID || saved.Status != "draft" {
+		t.Fatalf("type change did not keep the draft: %+v", saved)
+	}
+	editor.json(http.MethodPost, samplePath+"/submit", revisionBody(saved.Revision), 204, nil)
+
+	var linkedRegion article
+	editor.json(http.MethodPost, articles, `{"kind":"region","slug":"draft-region","title":"Draft region"}`, 201, &linkedRegion)
+	editor.json(http.MethodPost, articles, fmt.Sprintf(`{"kind":"location","slug":"draft-place","title":"Place","region_id":%d}`, linkedRegion.ID), 201, nil)
+	editor.json(http.MethodPut, fmt.Sprintf("%s/%d", articles, linkedRegion.ID), fmt.Sprintf(
+		`{"revision":%d,"kind":"character","slug":"draft-region","title":"Draft region"}`, linkedRegion.Revision), 409, nil)
+
+	publish := func(draft article) {
+		t.Helper()
+		path := fmt.Sprintf("%s/%d", articles, draft.ID)
+		editor.json(http.MethodPost, path+"/submit", revisionBody(draft.Revision), 204, nil)
+		moderator.json(http.MethodPost, path+"/publish", revisionBody(draft.Revision+1), 204, nil)
+	}
+
+	var luxRef, sylasRef, freljord resourceID
+	editor.json(http.MethodGet, "/api/editorial/references/lux", "", 200, &luxRef)
+	editor.json(http.MethodGet, "/api/editorial/references/sylas", "", 200, &sylasRef)
+	editor.json(http.MethodGet, "/api/editorial/references/freljord", "", 200, &freljord)
+	const regionURL = "/api/articles/demacia"
+	var regionPage struct {
+		Body    string `json:"body"`
+		Details struct {
+			SymbolURL       string `json:"symbol_url"`
+			Summary         string `json:"summary"`
+			History         string `json:"history"`
+			Geography       string `json:"geography"`
+			Culture         string `json:"culture"`
+			Representatives []struct {
+				Slug     string `json:"slug"`
+				ImageURL string `json:"image_url"`
+			} `json:"representatives"`
+			Related []struct {
+				Slug string `json:"slug"`
+			} `json:"related_characters"`
+			Connections []struct {
+				Slug string `json:"slug"`
+			} `json:"connections"`
+			RepresentativeNames []string `json:"representative_names"`
+			ConnectionNames     []string `json:"connection_names"`
+		} `json:"region_details"`
+	}
+	anonymous.json(http.MethodGet, regionURL, "", 200, &regionPage)
+	if regionPage.Body == "" || regionPage.Details.Summary != regionPage.Body {
+		t.Fatalf("legacy region summary = %+v", regionPage)
+	}
+	patchField := func(path string, revision int64, field, value string, status int, out any) {
+		t.Helper()
+		editor.json(http.MethodPatch, path, fmt.Sprintf(`{"revision":%d,"field":%q,"value":%s}`, revision, field, value), status, out)
+	}
+	const luxEditURL = "/api/editorial/published/lux"
+	editor.json(http.MethodGet, luxEditURL, "", 200, &editing)
+	patchField(luxEditURL, editing.Revision, "media", fmt.Sprintf(`[{"media_id":%d}]`, illustration.ID), 200, nil)
+	const regionEditURL = "/api/editorial/published/demacia"
+	editor.json(http.MethodGet, regionEditURL, "", 200, &editing)
+	patchField(regionEditURL, editing.Revision, "region_details", fmt.Sprintf(`{"symbol_id":%d}`, video.ID), 400, nil)
+	patchField(regionEditURL, editing.Revision, "region_details", fmt.Sprintf(
+		`{"symbol_id":%d,"summary":"Summary","history":"History","geography":"Geography","culture":"Culture"}`, illustration.ID), 200, &saved)
+	patchField(regionEditURL, saved.Revision, "links", fmt.Sprintf(`[
+		{"target_id":%d,"kind":"region_representative"},
+		{"target_id":%d,"kind":"region_related_character"}]`, luxRef.ID, sylasRef.ID), 200, nil)
+	anonymous.json(http.MethodGet, regionURL, "", 200, &regionPage)
+	details := regionPage.Details
+	if details.SymbolURL != imageURL || details.Summary != "Summary" || details.History != "History" ||
+		details.Geography != "Geography" || details.Culture != "Culture" ||
+		len(details.Representatives) != 1 || details.Representatives[0].Slug != "lux" ||
+		details.Representatives[0].ImageURL != imageURL || len(details.Related) != 1 || details.Related[0].Slug != "sylas" {
+		t.Fatalf("public region details = %+v", details)
+	}
+
+	editor.json(http.MethodGet, regionEditURL, "", 200, &editing)
+	links := fmt.Sprintf(`[{"target_id":%d,"kind":"region_representative"},
+		{"target_id":%d,"kind":"region_related_character"},{"target_id":%d,"kind":"region_connection"}]`,
+		luxRef.ID, sylasRef.ID, freljord.ID)
+	namedRegion := fmt.Sprintf(`{"links":%s,"representative_names":["Треш"],"connection_names":["Другой артефакт"]}`, links)
+	patchField(regionEditURL, editing.Revision, "region_links", namedRegion, 200, &saved)
+	regionPage.Details.RepresentativeNames = nil
+	regionPage.Details.ConnectionNames = nil
+	anonymous.json(http.MethodGet, regionURL, "", 200, &regionPage)
+	if len(regionPage.Details.RepresentativeNames) != 1 || regionPage.Details.RepresentativeNames[0] != "Треш" ||
+		len(regionPage.Details.ConnectionNames) != 1 || regionPage.Details.ConnectionNames[0] != "Другой артефакт" ||
+		len(regionPage.Details.Connections) != 2 || regionPage.Details.Connections[1].Slug != "freljord" {
+		t.Fatalf("region references with names and article = %+v", regionPage.Details)
+	}
+
+	var character article
+	editor.json(http.MethodPost, articles, `{"kind":"character","slug":"test-thresh","title":"Треш"}`, 201, &character)
+	publish(character)
+	attached := fmt.Sprintf(`{"links":%s,{"target_id":%d,"kind":"region_representative","label":"Треш"}],
+		"representative_names":[],"connection_names":["Другой артефакт"]}`, strings.TrimSuffix(links, "]"), character.ID)
+	patchField(regionEditURL, saved.Revision, "region_links", attached, 200, &saved)
+	applySQL(t, pool, "migrations", "0006_wiki_article_details.sql")
+	regionPage.Details.RepresentativeNames = nil
+	anonymous.json(http.MethodGet, regionURL, "", 200, &regionPage)
+	if len(regionPage.Details.RepresentativeNames) != 0 || len(regionPage.Details.Representatives) != 2 ||
+		regionPage.Details.Representatives[1].Slug != "test-thresh" || regionPage.Details.History != "History" ||
+		len(regionPage.Details.ConnectionNames) != 1 || len(regionPage.Details.Connections) != 2 {
+		t.Fatalf("attaching character changed unrelated region fields: %+v", regionPage.Details)
+	}
+
 	editor.json(http.MethodPost, "/api/auth/logout", "", 204, nil)
 	editor.json(http.MethodGet, "/api/auth/session", "", 401, nil)
 }

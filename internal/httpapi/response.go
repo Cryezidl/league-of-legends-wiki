@@ -21,6 +21,27 @@ type articleCard struct {
 	Kind  domain.ArticleKind `json:"kind"`
 }
 
+type articleSearchCard struct {
+	articleCard
+	ImageURL string `json:"image_url,omitempty"`
+}
+
+func cardResponse(card usecase.ArticleCard) articleCard {
+	return articleCard{Slug: card.Slug, Title: card.Title, Kind: card.Kind}
+}
+
+func imageCardResponse(card usecase.ArticleCard) articleSearchCard {
+	result := articleSearchCard{articleCard: cardResponse(card)}
+	if card.CoverImage > 0 {
+		result.ImageURL = imageURL(card.CoverImage)
+	}
+	return result
+}
+
+func imageURL(id domain.MediaID) string {
+	return "/api/media/" + strconv.FormatInt(int64(id), 10)
+}
+
 type relatedArticle struct {
 	Article  articleCard         `json:"article"`
 	Kind     domain.RelationKind `json:"kind"`
@@ -39,12 +60,21 @@ type mediaItem struct {
 }
 
 type articlePage struct {
-	Article articleCard              `json:"article"`
-	Body    string                   `json:"body"`
-	Region  *articleCard             `json:"region"`
-	Related []relatedArticle         `json:"related"`
-	Media   []mediaItem              `json:"media"`
-	Profile *domain.CharacterProfile `json:"profile,omitempty"`
+	Article       articleCard              `json:"article"`
+	Body          string                   `json:"body"`
+	Region        *articleCard             `json:"region"`
+	Related       []relatedArticle         `json:"related"`
+	Media         []mediaItem              `json:"media"`
+	Profile       *domain.CharacterProfile `json:"profile,omitempty"`
+	RegionDetails *regionPageDetails       `json:"region_details,omitempty"`
+}
+
+type regionPageDetails struct {
+	domain.RegionDetails
+	SymbolURL         string              `json:"symbol_url,omitempty"`
+	Representatives   []articleSearchCard `json:"representatives"`
+	RelatedCharacters []articleSearchCard `json:"related_characters"`
+	Connections       []articleSearchCard `json:"connections"`
 }
 
 type timelineEntry struct {
@@ -61,19 +91,23 @@ type mapPoint struct {
 
 func articleResponse(page usecase.ArticlePage) articlePage {
 	result := articlePage{
-		Article: articleCard(page.Article),
+		Article: cardResponse(page.Article),
 		Body:    page.Body,
 		Related: make([]relatedArticle, 0, len(page.Related)),
 		Media:   make([]mediaItem, 0, len(page.Media)),
 		Profile: page.Profile,
 	}
 	if page.Region != nil {
-		region := articleCard(*page.Region)
+		region := cardResponse(*page.Region)
 		result.Region = &region
+	}
+	switch page.Article.Kind {
+	case domain.KindRegion:
+		result.RegionDetails = regionDetailsResponse(page)
 	}
 	for _, link := range page.Related {
 		result.Related = append(result.Related, relatedArticle{
-			Article: articleCard(link.Article), Kind: link.Kind, Label: link.Label, Incoming: link.Incoming,
+			Article: cardResponse(link.Article), Kind: link.Kind, Label: link.Label, Incoming: link.Incoming,
 		})
 	}
 	for _, item := range page.Media {
@@ -83,11 +117,58 @@ func articleResponse(page usecase.ArticlePage) articlePage {
 		}
 		switch asset.Kind {
 		case domain.MediaImage:
-			media.ImageURL = "/api/media/" + strconv.FormatInt(int64(asset.ID), 10)
+			media.ImageURL = imageURL(asset.ID)
 		case domain.MediaYouTube:
 			media.YouTubeVideoID = asset.YouTubeVideoID
 		}
 		result.Media = append(result.Media, media)
+	}
+	return result
+}
+
+func regionDetailsResponse(page usecase.ArticlePage) *regionPageDetails {
+	result := &regionPageDetails{
+		Representatives: []articleSearchCard{}, RelatedCharacters: []articleSearchCard{}, Connections: []articleSearchCard{},
+	}
+	if page.RegionDetails != nil {
+		result.RegionDetails = *page.RegionDetails
+	}
+	if result.Summary == nil {
+		result.Summary = &page.Body
+	}
+	if result.SymbolID != nil {
+		result.SymbolURL = imageURL(*result.SymbolID)
+	}
+	seen := make(map[string]bool)
+	representativeNames := make(map[string]string)
+	for _, link := range page.Related {
+		if link.Kind == domain.RelationRegionRepresentative {
+			representativeNames[link.Article.Slug] = link.Label
+		}
+		if !link.Incoming && (link.Kind == domain.RelationRegionRelatedCharacter || link.Kind == domain.RelationRegionConnection) {
+			card := imageCardResponse(link.Article)
+			if link.Kind == domain.RelationRegionConnection && link.Label != "" {
+				card.Title = link.Label
+			}
+			result.Connections = append(result.Connections, card)
+			if link.Article.Kind == domain.KindCharacter {
+				result.RelatedCharacters = append(result.RelatedCharacters, card)
+			}
+			seen[link.Article.Slug] = true
+		}
+	}
+	for _, link := range page.Related {
+		switch link.Kind {
+		case domain.RelationCharacterRegion, domain.RelationRegionRepresentative:
+			if !seen[link.Article.Slug] {
+				card := imageCardResponse(link.Article)
+				if name := representativeNames[link.Article.Slug]; name != "" {
+					card.Title = name
+				}
+				result.Representatives = append(result.Representatives, card)
+				seen[link.Article.Slug] = true
+			}
+		}
 	}
 	return result
 }

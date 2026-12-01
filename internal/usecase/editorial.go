@@ -16,8 +16,9 @@ const (
 )
 
 var (
-	ErrForbidden = errors.New("operation is forbidden for this role")
-	ErrConflict  = errors.New("article has changed since it was opened")
+	ErrForbidden      = errors.New("operation is forbidden for this role")
+	ErrConflict       = errors.New("article has changed since it was opened")
+	ErrDraftKindInUse = errors.New("draft type is used by other articles")
 )
 
 type ManagedSummary struct {
@@ -32,13 +33,14 @@ type ArticleReference struct {
 }
 
 type ManagedArticle struct {
-	Article  domain.Article
-	Revision int64
-	Links    []DraftLink
-	Media    []DraftMedia
-	Event    *EventTiming
-	Marker   *MarkerPosition
-	Profile  *domain.CharacterProfile
+	Article       domain.Article
+	Revision      int64
+	Links         []DraftLink
+	Media         []DraftMedia
+	Event         *EventTiming
+	Marker        *MarkerPosition
+	Profile       *domain.CharacterProfile
+	RegionDetails *domain.RegionDetails
 }
 
 // EditorialStore returns ErrNotFound for missing articles. Article writes are
@@ -49,12 +51,12 @@ type EditorialStore interface {
 	Find(ctx context.Context, id domain.ArticleID) (ManagedArticle, error)
 	FindReference(ctx context.Context, slug string) (ArticleReference, error)
 	FindAttachment(ctx context.Context, id domain.ArticleID, mediaID domain.MediaID, status domain.ArticleStatus) (domain.MediaAsset, error)
-	// InsertDraft and UpdateDraft validate reference existence, target article kinds,
+	// InsertDraft and UpdateArticle validate reference existence, target article kinds,
 	// and slug uniqueness before saving the article and its draft content together.
 	InsertDraft(ctx context.Context, draft ManagedArticle) (ManagedArticle, error)
-	// UpdateDraft replaces this article's own links while preserving links owned
+	// UpdateArticle replaces this article's own links while preserving links owned
 	// by other articles. It returns ErrConflict on a revision or status mismatch.
-	UpdateDraft(ctx context.Context, draft ManagedArticle) (ManagedArticle, error)
+	UpdateArticle(ctx context.Context, article ManagedArticle, previousKind domain.ArticleKind) (ManagedArticle, error)
 	// UpdateReview compares the revision and updates only status and review note.
 	// A stale revision returns ErrConflict.
 	UpdateReview(ctx context.Context, id domain.ArticleID, revision int64, status domain.ArticleStatus, note string) error
@@ -119,7 +121,11 @@ func (s Editorial) Attachment(ctx context.Context, role Role, id domain.ArticleI
 	if id <= 0 || mediaID <= 0 {
 		return domain.MediaAsset{}, ErrInvalidInput
 	}
-	return s.store.FindAttachment(ctx, id, mediaID, status)
+	asset, err := s.store.FindAttachment(ctx, id, mediaID, status)
+	if role == RoleEditor && errors.Is(err, ErrNotFound) {
+		return s.store.FindAttachment(ctx, id, mediaID, domain.StatusPublished)
+	}
+	return asset, err
 }
 
 func queueStatus(role Role) (domain.ArticleStatus, error) {
@@ -155,8 +161,10 @@ func (s Editorial) EditDraft(ctx context.Context, role Role, id domain.ArticleID
 	if current.Article.Status != domain.StatusDraft {
 		return ManagedArticle{}, domain.ErrInvalidTransition
 	}
-	if input.Kind != current.Article.Kind {
-		return ManagedArticle{}, domain.ErrInvalidArticleKind
+	if input.Kind == current.Article.Kind {
+		if input.RegionDetails == nil {
+			input.RegionDetails = current.RegionDetails
+		}
 	}
 	draft, err := input.prepare(id)
 	if err != nil {
@@ -164,7 +172,7 @@ func (s Editorial) EditDraft(ctx context.Context, role Role, id domain.ArticleID
 	}
 	draft.Article.ReviewNote = current.Article.ReviewNote
 	draft.Revision = revision
-	return s.store.UpdateDraft(ctx, draft)
+	return s.store.UpdateArticle(ctx, draft, current.Article.Kind)
 }
 
 func (s Editorial) Submit(ctx context.Context, role Role, id domain.ArticleID, revision int64) error {

@@ -9,6 +9,7 @@ import (
 )
 
 const editorialArticles = "/api/editorial/articles"
+const editorialPublished = "/api/editorial/published/{slug}"
 
 type editorialHandler struct {
 	service usecase.Editorial
@@ -37,12 +38,14 @@ func RegisterEditorial(mux *http.ServeMux, service usecase.Editorial, auth useca
 	mux.Handle("GET "+editorialArticles+"/{id}/media/{mediaID}", login.require("", h.attachment))
 	mux.Handle("GET "+editorialArticles+"/{id}/media/{mediaID}/file", login.require("", h.attachmentFile))
 	mux.Handle("GET /api/editorial/references/{slug}", login.require(usecase.RoleEditor, h.reference))
+	mux.Handle("GET "+editorialPublished, login.require(usecase.RoleEditor, h.publishedArticle))
 
 	write := func(pattern string, role usecase.Role, action func(http.ResponseWriter, *http.Request, usecase.User)) {
 		mux.Handle(pattern, protection.Handler(login.require(role, action)))
 	}
 	write("POST "+editorialArticles, usecase.RoleEditor, h.create)
 	write("PUT "+editorialArticles+"/{id}", usecase.RoleEditor, h.update)
+	write("PATCH "+editorialPublished, usecase.RoleEditor, h.updatePublished)
 	write("POST "+editorialArticles+"/{id}/submit", usecase.RoleEditor, h.revisionAction(service.Submit))
 	write("POST "+editorialArticles+"/{id}/return", usecase.RoleModerator, h.returnDraft)
 	write("POST "+editorialArticles+"/{id}/publish", usecase.RoleModerator, h.revisionAction(service.Publish))
@@ -63,7 +66,7 @@ func (h editorialHandler) queue(w http.ResponseWriter, r *http.Request, user use
 	}
 	items := make([]managedSummary, 0, len(records))
 	for _, record := range records {
-		items = append(items, managedSummary{articleCard(record.ArticleCard), record.ID, record.Revision})
+		items = append(items, managedSummary{cardResponse(record.ArticleCard), record.ID, record.Revision})
 	}
 	writeJSON(w, http.StatusOK, itemList[managedSummary]{Items: items})
 }
@@ -78,6 +81,21 @@ func (h editorialHandler) article(w http.ResponseWriter, r *http.Request, user u
 	writeManagedArticle(w, r, http.StatusOK, record, err)
 }
 
+func (h editorialHandler) publishedArticle(w http.ResponseWriter, r *http.Request, user usecase.User) {
+	record, err := h.service.PublishedArticle(r.Context(), user.Role, r.PathValue("slug"))
+	writeManagedArticle(w, r, http.StatusOK, record, err)
+}
+
+func (h editorialHandler) updatePublished(w http.ResponseWriter, r *http.Request, user usecase.User) {
+	var edit usecase.PublishedEdit
+	if err := readJSON(w, r, &edit); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	record, err := h.service.EditPublished(r.Context(), user.Role, r.PathValue("slug"), edit)
+	writeManagedArticle(w, r, http.StatusOK, record, err)
+}
+
 func (h editorialHandler) reference(w http.ResponseWriter, r *http.Request, user usecase.User) {
 	record, err := h.service.Reference(r.Context(), user.Role, r.PathValue("slug"))
 	if err != nil {
@@ -87,7 +105,7 @@ func (h editorialHandler) reference(w http.ResponseWriter, r *http.Request, user
 	writeJSON(w, http.StatusOK, struct {
 		articleCard
 		ID domain.ArticleID `json:"id"`
-	}{articleCard(record.ArticleCard), record.ID})
+	}{cardResponse(record.ArticleCard), record.ID})
 }
 
 func (h editorialHandler) create(w http.ResponseWriter, r *http.Request, user usecase.User) {

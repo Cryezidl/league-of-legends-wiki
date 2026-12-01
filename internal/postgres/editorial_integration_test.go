@@ -19,6 +19,7 @@ func TestEditorialPersistence(t *testing.T) {
 	pool := integrationPool(t)
 	applySQL(t, pool, "migrations", "0001_init.sql")
 	applySQL(t, pool, "migrations", "0004_character_profile.sql")
+	applySQL(t, pool, "migrations", "0006_wiki_article_details.sql")
 	applySQL(t, pool, "demo.sql")
 	ctx := t.Context()
 	store := postgres.New(pool)
