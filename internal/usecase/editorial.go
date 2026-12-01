@@ -48,6 +48,7 @@ type EditorialStore interface {
 	ListByStatus(ctx context.Context, status domain.ArticleStatus, page Page) ([]ManagedSummary, error)
 	Find(ctx context.Context, id domain.ArticleID) (ManagedArticle, error)
 	FindReference(ctx context.Context, slug string) (ArticleReference, error)
+	FindAttachment(ctx context.Context, id domain.ArticleID, mediaID domain.MediaID, status domain.ArticleStatus) (domain.MediaAsset, error)
 	// InsertDraft and UpdateDraft validate reference existence, target article kinds,
 	// and slug uniqueness before saving the article and its draft content together.
 	InsertDraft(ctx context.Context, draft ManagedArticle) (ManagedArticle, error)
@@ -108,6 +109,17 @@ func (s Editorial) Article(ctx context.Context, role Role, id domain.ArticleID) 
 		return ManagedArticle{}, ErrNotFound
 	}
 	return item, nil
+}
+
+func (s Editorial) Attachment(ctx context.Context, role Role, id domain.ArticleID, mediaID domain.MediaID) (domain.MediaAsset, error) {
+	status, err := queueStatus(role)
+	if err != nil {
+		return domain.MediaAsset{}, err
+	}
+	if id <= 0 || mediaID <= 0 {
+		return domain.MediaAsset{}, ErrInvalidInput
+	}
+	return s.store.FindAttachment(ctx, id, mediaID, status)
 }
 
 func queueStatus(role Role) (domain.ArticleStatus, error) {

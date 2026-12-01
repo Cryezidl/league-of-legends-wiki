@@ -11,6 +11,26 @@ import (
 	"runeterra-wiki/internal/usecase"
 )
 
+func (s *Store) FindAttachment(ctx context.Context, id domain.ArticleID, mediaID domain.MediaID, status domain.ArticleStatus) (domain.MediaAsset, error) {
+	const query = `
+		SELECT m.id, m.kind, m.title, m.source_url, coalesce(m.storage_key, ''), coalesce(m.youtube_video_id, '')
+		FROM article_media am
+		JOIN articles a ON a.id = am.article_id
+		JOIN media m ON m.id = am.media_id
+		WHERE a.id = $1 AND m.id = $2 AND a.status = $3`
+	var asset domain.MediaAsset
+	err := s.pool.QueryRow(ctx, query, id, mediaID, status).Scan(
+		&asset.ID, &asset.Kind, &asset.Title, &asset.SourceURL, &asset.StorageKey, &asset.YouTubeVideoID,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.MediaAsset{}, usecase.ErrNotFound
+	}
+	if err != nil {
+		return domain.MediaAsset{}, fmt.Errorf("get editorial attachment: %w", err)
+	}
+	return asset, nil
+}
+
 func readDraftAttachments(ctx context.Context, tx pgx.Tx, item *usecase.ManagedArticle) error {
 	const linksQuery = `
 		SELECT target_article_id, kind, label FROM article_relations

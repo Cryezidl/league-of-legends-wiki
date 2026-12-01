@@ -292,6 +292,48 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/editorial/articles/{id}/media/{mediaID}:
+    parameters:
+      - $ref: '#/components/parameters/ArticleId'
+      - $ref: '#/components/parameters/MediaId'
+    get:
+      operationId: getEditorialAttachment
+      summary: Получить метаданные вложения доступной для проверки или редактирования статьи
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: Метаданные медиа и служебная ссылка для предпросмотра иллюстрации
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/StoredMedia'
+                  - type: object
+                    properties:
+                      image_url: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/editorial/articles/{id}/media/{mediaID}/file:
+    parameters:
+      - $ref: '#/components/parameters/ArticleId'
+      - $ref: '#/components/parameters/MediaId'
+    get:
+      operationId: previewEditorialImage
+      summary: Открыть иллюстрацию черновика или статьи на проверке
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: Файл иллюстрации
+          content:
+            image/png: {}
+            image/jpeg: {}
+            image/gif: {}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
   /api/editorial/references/{slug}:
     get:
       operationId: findArticleReference
@@ -362,6 +404,11 @@ components:
       in: cookie
       name: wiki_session
   parameters:
+    MediaId:
+      name: mediaID
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
     ArticleId:
       name: id
       in: path
@@ -529,14 +576,37 @@ components:
         aliases: { type: string }
         titles: { type: string }
         species: { type: string }
-        pronouns: { type: string }
         age: { type: string }
         equipment: { type: string }
         status: { type: string }
         origin: { type: string }
         residence: { type: string }
+        partner: { type: string }
         family: { type: string }
         occupation: { type: string }
+        faction: { type: string }
+        other_names: { type: string }
+        birth_region: { $ref: '#/components/schemas/ProfileReference' }
+        current_region: { $ref: '#/components/schemas/ProfileReference' }
+        nicknames:
+          type: array
+          items:
+            type: object
+            required: [name]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              giver: { $ref: '#/components/schemas/ProfileReference' }
+        connections:
+          type: array
+          items:
+            type: object
+            required: [name, label]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              slug: { type: string }
+              label: { type: string }
         traits: { type: string }
         abilities:
           type: array
@@ -557,6 +627,13 @@ components:
               kind: { type: string, enum: [comic, biography, story] }
               title: { type: string }
               url: { type: string, format: uri }
+    ProfileReference:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        slug: { type: string, description: Адрес статьи. Ссылка отображается, если статья опубликована. }
     ArticlePage:
       type: object
       required: [article, body, region, related, media]

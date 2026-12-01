@@ -4,7 +4,6 @@ SET character_profile = '{
     "aliases": "Люкс",
     "titles": "Леди сияния",
     "species": "Человек",
-    "pronouns": "Она / её",
     "origin": "Высокое Серебряное Озеро",
     "family": "Гарен, старший брат. Питер и Агата, родители. Тианна, тётя.",
     "occupation": "Демасийская волшебница",
@@ -19,6 +18,25 @@ SET character_profile = '{
     ]
 }'::jsonb
 WHERE slug = 'lux' AND kind = 'character' AND character_profile IS NULL;
+
+-- Fill the new fields for the original demo profile without overwriting edits.
+UPDATE articles
+SET character_profile = '{
+    "age": "21 год",
+    "status": "Жива",
+    "birth_region": {"name": "Демасия", "slug": "demacia"},
+    "current_region": {"name": "Демасия", "slug": "demacia"},
+    "nicknames": [{"name": "Огонёк", "giver": {"name": "Сайлас", "slug": "sylas"}}],
+    "connections": [
+        {"name": "Сайлас", "slug": "sylas", "label": "Люкс навещала его в заключении"},
+        {"name": "Гарен", "slug": "garen", "label": "Брат"}
+    ]
+}'::jsonb || (character_profile - 'full_name') ||
+    jsonb_build_object('full_name', 'Люкс Краунгард')
+WHERE slug = 'lux' AND kind = 'character'
+  AND character_profile->>'full_name' = 'Люксанна Краунгард'
+  AND character_profile->>'aliases' = 'Люкс'
+  AND NOT (character_profile ?| ARRAY['birth_region', 'current_region', 'nicknames', 'connections']);
 
 UPDATE articles
 SET character_profile = '{

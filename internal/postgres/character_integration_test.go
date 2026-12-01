@@ -23,14 +23,18 @@ func TestCharacterProfileWorkflow(t *testing.T) {
 	public := usecase.NewPublic(store)
 	editorial := usecase.NewEditorial(store)
 	lux, err := public.Article(ctx, "lux")
-	if err != nil || lux.Profile == nil || len(lux.Profile.Resources) != 3 {
+	if err != nil || lux.Profile == nil || len(lux.Profile.Resources) != 3 ||
+		lux.Profile.FullName != "Люкс Краунгард" || len(lux.Profile.Nicknames) != 1 || len(lux.Profile.Connections) != 2 {
 		t.Fatalf("seeded profile = %#v, error = %v", lux.Profile, err)
 	}
 
 	profile := &domain.CharacterProfile{
-		FullName:  "Test champion",
-		Abilities: []domain.CharacterAbility{{Name: "Light", Description: "Shapes light."}},
-		Resources: []domain.CharacterResource{{Kind: domain.ResourceStory, Title: "Story", URL: "https://example.com/story"}},
+		FullName:    "Test champion",
+		Abilities:   []domain.CharacterAbility{{Name: "Light", Description: "Shapes light."}},
+		Resources:   []domain.CharacterResource{{Kind: domain.ResourceStory, Title: "Story", URL: "https://example.com/story"}},
+		BirthRegion: &domain.ProfileReference{Name: "Demacia", Slug: "demacia"},
+		Nicknames:   []domain.CharacterNickname{{Name: "Light", Giver: &domain.ProfileReference{Name: "Sylas", Slug: "sylas"}}},
+		Connections: []domain.CharacterConnection{{ProfileReference: domain.ProfileReference{Name: "Garen", Slug: "garen"}, Label: "Brother"}},
 	}
 	input := usecase.DraftInput{Kind: domain.KindCharacter, Slug: "test-profile", Title: "Test", Body: "Biography", Profile: profile}
 	invalid := input

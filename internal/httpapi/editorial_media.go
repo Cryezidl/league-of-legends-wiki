@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"runeterra-wiki/internal/domain"
@@ -18,6 +20,47 @@ type storedMedia struct {
 	Title          string           `json:"title"`
 	SourceURL      string           `json:"source_url"`
 	YouTubeVideoID string           `json:"youtube_video_id,omitempty"`
+}
+
+func (h editorialHandler) attachment(w http.ResponseWriter, r *http.Request, user usecase.User) {
+	id, asset, err := h.findAttachment(r, user)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	response := struct {
+		storedMedia
+		ImageURL string `json:"image_url,omitempty"`
+	}{storedMedia: storedMediaResponse(asset)}
+	if asset.Kind == domain.MediaImage {
+		response.ImageURL = fmt.Sprintf("%s/%d/media/%d/file", editorialArticles, id, asset.ID)
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h editorialHandler) attachmentFile(w http.ResponseWriter, r *http.Request, user usecase.User) {
+	_, asset, err := h.findAttachment(r, user)
+	if err == nil && asset.Kind != domain.MediaImage {
+		err = usecase.ErrNotFound
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	serveImage(w, r, h.images, asset.StorageKey)
+}
+
+func (h editorialHandler) findAttachment(r *http.Request, user usecase.User) (domain.ArticleID, domain.MediaAsset, error) {
+	id, err := articleID(r)
+	if err != nil {
+		return 0, domain.MediaAsset{}, err
+	}
+	mediaID, err := strconv.ParseInt(r.PathValue("mediaID"), 10, 64)
+	if err != nil {
+		return 0, domain.MediaAsset{}, usecase.ErrInvalidInput
+	}
+	asset, err := h.service.Attachment(r.Context(), user.Role, id, domain.MediaID(mediaID))
+	return id, asset, err
 }
 
 func (h editorialHandler) uploadImage(w http.ResponseWriter, r *http.Request, user usecase.User) {
@@ -92,7 +135,11 @@ func writeStoredMedia(w http.ResponseWriter, r *http.Request, status int, asset 
 		writeError(w, r, err)
 		return
 	}
-	writeJSON(w, status, storedMedia{
+	writeJSON(w, status, storedMediaResponse(asset))
+}
+
+func storedMediaResponse(asset domain.MediaAsset) storedMedia {
+	return storedMedia{
 		ID: asset.ID, Kind: asset.Kind, Title: asset.Title, SourceURL: asset.SourceURL, YouTubeVideoID: asset.YouTubeVideoID,
-	})
+	}
 }

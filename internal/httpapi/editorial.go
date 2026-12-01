@@ -12,10 +12,15 @@ const editorialArticles = "/api/editorial/articles"
 
 type editorialHandler struct {
 	service usecase.Editorial
-	images  usecase.ImageFiles
+	images  editorialImages
 }
 
-func RegisterEditorial(mux *http.ServeMux, service usecase.Editorial, auth usecase.Auth, images usecase.ImageFiles, secureCookie bool) {
+type editorialImages interface {
+	usecase.ImageFiles
+	ImageReader
+}
+
+func RegisterEditorial(mux *http.ServeMux, service usecase.Editorial, auth usecase.Auth, images editorialImages, secureCookie bool) {
 	h := editorialHandler{service: service, images: images}
 	login := authHandler{service: auth, secureCookie: secureCookie}
 	protection := http.NewCrossOriginProtection()
@@ -29,6 +34,8 @@ func RegisterEditorial(mux *http.ServeMux, service usecase.Editorial, auth useca
 	}))
 	mux.Handle("GET "+editorialArticles, login.require("", h.queue))
 	mux.Handle("GET "+editorialArticles+"/{id}", login.require("", h.article))
+	mux.Handle("GET "+editorialArticles+"/{id}/media/{mediaID}", login.require("", h.attachment))
+	mux.Handle("GET "+editorialArticles+"/{id}/media/{mediaID}/file", login.require("", h.attachmentFile))
 	mux.Handle("GET /api/editorial/references/{slug}", login.require(usecase.RoleEditor, h.reference))
 
 	write := func(pattern string, role usecase.Role, action func(http.ResponseWriter, *http.Request, usecase.User)) {

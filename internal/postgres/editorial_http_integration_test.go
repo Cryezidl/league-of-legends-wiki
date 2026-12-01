@@ -104,10 +104,29 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	path := fmt.Sprintf("%s/%d", articles, draft.ID)
 	const publicURL = "/api/articles/editorial-http-location"
 	imageURL := fmt.Sprintf("/api/media/%d", illustration.ID)
+	privateImage := fmt.Sprintf("%s/media/%d/file", path, illustration.ID)
 	anonymous.json(http.MethodGet, publicURL, "", 404, nil)
 	anonymous.json(http.MethodGet, imageURL, "", 404, nil)
+	anonymous.json(http.MethodGet, privateImage, "", 401, nil)
+	moderator.json(http.MethodGet, privateImage, "", 404, nil)
+	_, draftBytes := editor.do(http.MethodGet, privateImage, "", nil, "", 200)
+	if !bytes.Contains(draftBytes, []byte("PNG")) {
+		t.Fatal("draft image preview did not return a PNG")
+	}
 	editor.json(http.MethodPost, path+"/publish", revisionBody(draft.Revision), 403, nil)
 	editor.json(http.MethodPost, path+"/submit", revisionBody(draft.Revision), 204, nil)
+	editor.json(http.MethodGet, privateImage, "", 404, nil)
+	reviewResponse, reviewBytes := moderator.do(http.MethodGet, privateImage, "", nil, "", 200)
+	if !bytes.Equal(draftBytes, reviewBytes) || reviewResponse.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("review image is missing or cacheable")
+	}
+	var clipDetails struct {
+		YouTubeVideoID string `json:"youtube_video_id"`
+	}
+	moderator.json(http.MethodGet, fmt.Sprintf("%s/media/%d", path, video.ID), "", 200, &clipDetails)
+	if clipDetails.YouTubeVideoID != "aR-KAldshAE" {
+		t.Fatal("review video ID is missing")
+	}
 
 	var queue struct {
 		Items []article `json:"items"`
@@ -118,6 +137,7 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	}
 	firstReview := queue.Items[0].Revision
 	moderator.json(http.MethodPost, path+"/return", fmt.Sprintf(`{"revision":%d,"note":"Add description"}`, firstReview), 204, nil)
+	moderator.json(http.MethodGet, privateImage, "", 404, nil)
 	editor.json(http.MethodGet, path, "", 200, &draft)
 	if draft.ReviewNote != "Add description" {
 		t.Fatalf("review note missing in returned draft: %+v", draft)

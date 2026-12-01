@@ -121,7 +121,11 @@ func (h publicHandler) image(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	file, err := h.images.Open(key)
+	serveImage(w, r, h.images, key)
+}
+
+func serveImage(w http.ResponseWriter, r *http.Request, images ImageReader, key string) {
+	file, err := images.Open(key)
 	if errors.Is(err, fs.ErrNotExist) {
 		writeError(w, r, usecase.ErrNotFound)
 		return
