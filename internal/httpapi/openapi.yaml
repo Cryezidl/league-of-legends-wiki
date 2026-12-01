@@ -459,6 +459,11 @@ components:
           properties:
             body: { type: string }
             region_id: { type: [integer, 'null'], format: int64, minimum: 1 }
+            profile:
+              description: Сведения для статьи персонажа. При обновлении пропущенное поле или null сохраняет прежний профиль, пустой объект очищает его.
+              anyOf:
+                - $ref: '#/components/schemas/CharacterProfile'
+                - type: 'null'
             links:
               type: array
               items:
@@ -516,11 +521,48 @@ components:
         slug: { type: string }
         title: { type: string }
         kind: { $ref: '#/components/schemas/ArticleKind' }
+    CharacterProfile:
+      type: object
+      additionalProperties: false
+      properties:
+        full_name: { type: string }
+        aliases: { type: string }
+        titles: { type: string }
+        species: { type: string }
+        pronouns: { type: string }
+        age: { type: string }
+        equipment: { type: string }
+        status: { type: string }
+        origin: { type: string }
+        residence: { type: string }
+        family: { type: string }
+        occupation: { type: string }
+        traits: { type: string }
+        abilities:
+          type: array
+          items:
+            type: object
+            required: [name, description]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              description: { type: string }
+        resources:
+          type: array
+          items:
+            type: object
+            required: [kind, title, url]
+            additionalProperties: false
+            properties:
+              kind: { type: string, enum: [comic, biography, story] }
+              title: { type: string }
+              url: { type: string, format: uri }
     ArticlePage:
       type: object
       required: [article, body, region, related, media]
       properties:
         article: { $ref: '#/components/schemas/ArticleCard' }
+        profile: { $ref: '#/components/schemas/CharacterProfile' }
         body: { type: string }
         region:
           oneOf:

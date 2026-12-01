@@ -61,15 +61,16 @@ func (s *Store) PublishedArticle(ctx context.Context, slug string) (usecase.Arti
 	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err := pgx.BeginTxFunc(ctx, s.pool, options, func(tx pgx.Tx) error {
 		const query = `
-			SELECT a.id, a.slug, a.title, a.kind, a.body, region.slug, region.title
+			SELECT a.id, a.slug, a.title, a.kind, a.body, region.slug, region.title, details.character_profile
 			FROM published_articles a
+			JOIN articles details ON details.id = a.id
 			LEFT JOIN published_articles region ON region.id = a.region_id AND region.kind = 'region'
 			WHERE a.slug = $1`
 		var id domain.ArticleID
 		var regionSlug, regionTitle *string
 		err := tx.QueryRow(ctx, query, slug).Scan(
 			&id, &page.Article.Slug, &page.Article.Title, &page.Article.Kind, &page.Body,
-			&regionSlug, &regionTitle,
+			&regionSlug, &regionTitle, &page.Profile,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrNotFound

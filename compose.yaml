@@ -18,11 +18,26 @@ services:
       - ./db/migrations/0003_auth.sql:/docker-entrypoint-initdb.d/0003_auth.sql:ro
       - ./db/demo.sql:/docker-entrypoint-initdb.d/9999_demo.sql:ro
 
-  wiki:
-    build: .
+  profile-migration:
+    image: postgres:18
     depends_on:
       db:
         condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: wiki
+      PGDATABASE: runeterra_wiki
+      PGPASSWORD: ${POSTGRES_PASSWORD:-wiki-local-db-password}
+    entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-1", "-f", "/migration.sql", "-f", "/character_demo.sql"]
+    volumes:
+      - ./db/migrations/0004_character_profile.sql:/migration.sql:ro
+      - ./db/character_demo.sql:/character_demo.sql:ro
+
+  wiki:
+    build: .
+    depends_on:
+      profile-migration:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgres://wiki@db:5432/runeterra_wiki?sslmode=disable
       PGPASSWORD: ${POSTGRES_PASSWORD:-wiki-local-db-password}

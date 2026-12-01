@@ -25,6 +25,7 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	applySQL(t, pool, "migrations", "0001_init.sql")
 	applySQL(t, pool, "migrations", "0002_article_media_lookup.sql")
 	applySQL(t, pool, "migrations", "0003_auth.sql")
+	applySQL(t, pool, "migrations", "0004_character_profile.sql")
 	applySQL(t, pool, "demo.sql")
 	store := postgres.New(pool)
 	auth := usecase.NewAuth(store)

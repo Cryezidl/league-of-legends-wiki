@@ -39,11 +39,12 @@ type mediaItem struct {
 }
 
 type articlePage struct {
-	Article articleCard      `json:"article"`
-	Body    string           `json:"body"`
-	Region  *articleCard     `json:"region"`
-	Related []relatedArticle `json:"related"`
-	Media   []mediaItem      `json:"media"`
+	Article articleCard              `json:"article"`
+	Body    string                   `json:"body"`
+	Region  *articleCard             `json:"region"`
+	Related []relatedArticle         `json:"related"`
+	Media   []mediaItem              `json:"media"`
+	Profile *domain.CharacterProfile `json:"profile,omitempty"`
 }
 
 type timelineEntry struct {
@@ -64,6 +65,7 @@ func articleResponse(page usecase.ArticlePage) articlePage {
 		Body:    page.Body,
 		Related: make([]relatedArticle, 0, len(page.Related)),
 		Media:   make([]mediaItem, 0, len(page.Media)),
+		Profile: page.Profile,
 	}
 	if page.Region != nil {
 		region := articleCard(*page.Region)

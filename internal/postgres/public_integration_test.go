@@ -23,6 +23,7 @@ func TestPublishedReader(t *testing.T) {
 	pool := integrationPool(t)
 	applySQL(t, pool, "migrations", "0001_init.sql")
 	applySQL(t, pool, "migrations", "0002_article_media_lookup.sql")
+	applySQL(t, pool, "migrations", "0004_character_profile.sql")
 	applySQL(t, pool, "demo.sql")
 	applySQL(t, pool, "demo.sql")
 	ctx := t.Context()

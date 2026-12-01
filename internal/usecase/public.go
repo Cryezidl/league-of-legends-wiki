@@ -66,6 +66,7 @@ type ArticlePage struct {
 	Region  *ArticleCard
 	Related []RelatedArticle
 	Media   []MediaItem
+	Profile *domain.CharacterProfile
 }
 
 type TimelineEntry struct {

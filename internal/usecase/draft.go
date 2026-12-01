@@ -43,6 +43,7 @@ type DraftInput struct {
 	Media    []DraftMedia
 	Event    *EventTiming
 	Marker   *MarkerPosition
+	Profile  *domain.CharacterProfile
 }
 
 func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
@@ -84,6 +85,9 @@ func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
 	if err := validateDraftMedia(input.Media); err != nil {
 		return ManagedArticle{}, err
 	}
+	if err := validateCharacterProfile(article.Kind, input.Profile); err != nil {
+		return ManagedArticle{}, err
+	}
 
 	return ManagedArticle{
 		Article: article,
@@ -91,6 +95,7 @@ func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
 		Media:   input.Media,
 		Event:   input.Event,
 		Marker:  input.Marker,
+		Profile: input.Profile,
 	}, nil
 }
 

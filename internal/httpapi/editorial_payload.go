@@ -35,12 +35,13 @@ type draftMarker struct {
 
 type draftBody struct {
 	articleCard
-	Body     string            `json:"body"`
-	RegionID *domain.ArticleID `json:"region_id"`
-	Links    []draftLink       `json:"links"`
-	Media    []draftMedia      `json:"media"`
-	Event    *draftEvent       `json:"event"`
-	Marker   *draftMarker      `json:"marker"`
+	Body     string                   `json:"body"`
+	RegionID *domain.ArticleID        `json:"region_id"`
+	Links    []draftLink              `json:"links"`
+	Media    []draftMedia             `json:"media"`
+	Event    *draftEvent              `json:"event"`
+	Marker   *draftMarker             `json:"marker"`
+	Profile  *domain.CharacterProfile `json:"profile,omitempty"`
 }
 
 type managedArticle struct {
@@ -54,6 +55,7 @@ type managedArticle struct {
 func (draft draftBody) input() usecase.DraftInput {
 	input := usecase.DraftInput{
 		Kind: draft.Kind, Slug: draft.Slug, Title: draft.Title, Body: draft.Body, RegionID: draft.RegionID,
+		Profile: draft.Profile,
 	}
 	for _, link := range draft.Links {
 		input.Links = append(input.Links, usecase.DraftLink(link))
@@ -80,6 +82,7 @@ func managedArticleResponse(item usecase.ManagedArticle) managedArticle {
 			articleCard: articleCard{Slug: a.Slug, Title: a.Title, Kind: a.Kind},
 			Body:        a.Body, RegionID: a.RegionID,
 			Links: make([]draftLink, 0, len(item.Links)), Media: make([]draftMedia, 0, len(item.Media)),
+			Profile: item.Profile,
 		},
 	}
 	for _, link := range item.Links {

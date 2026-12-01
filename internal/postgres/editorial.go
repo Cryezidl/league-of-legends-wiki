@@ -52,7 +52,7 @@ func (s *Store) ListByStatus(ctx context.Context, status domain.ArticleStatus, p
 func (s *Store) Find(ctx context.Context, id domain.ArticleID) (usecase.ManagedArticle, error) {
 	const query = `
 		SELECT a.id, a.kind, a.slug, a.title, a.body, a.status, a.review_note, a.region_id, a.revision,
-		       e.time_label, e.timeline_order, m.x, m.y
+		       e.time_label, e.timeline_order, m.x, m.y, a.character_profile
 		FROM articles a
 		LEFT JOIN event_details e ON e.article_id = a.id
 		LEFT JOIN map_markers m ON m.article_id = a.id
@@ -66,7 +66,7 @@ func (s *Store) Find(ctx context.Context, id domain.ArticleID) (usecase.ManagedA
 		var x, y *float64
 		err := tx.QueryRow(ctx, query, id).Scan(
 			&a.ID, &a.Kind, &a.Slug, &a.Title, &a.Body, &a.Status, &a.ReviewNote, &a.RegionID, &item.Revision,
-			&timeLabel, &order, &x, &y,
+			&timeLabel, &order, &x, &y, &item.Profile,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrNotFound
@@ -90,12 +90,12 @@ func (s *Store) Find(ctx context.Context, id domain.ArticleID) (usecase.ManagedA
 
 func (s *Store) InsertDraft(ctx context.Context, draft usecase.ManagedArticle) (usecase.ManagedArticle, error) {
 	const query = `
-		INSERT INTO articles (kind, slug, title, body, region_id)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO articles (kind, slug, title, body, region_id, character_profile)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, revision, status, review_note`
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		a := &draft.Article
-		if err := tx.QueryRow(ctx, query, a.Kind, a.Slug, a.Title, a.Body, a.RegionID).
+		if err := tx.QueryRow(ctx, query, a.Kind, a.Slug, a.Title, a.Body, a.RegionID, draft.Profile).
 			Scan(&a.ID, &draft.Revision, &a.Status, &a.ReviewNote); err != nil {
 			return err
 		}
@@ -110,13 +110,14 @@ func (s *Store) InsertDraft(ctx context.Context, draft usecase.ManagedArticle) (
 func (s *Store) UpdateDraft(ctx context.Context, draft usecase.ManagedArticle) (usecase.ManagedArticle, error) {
 	const query = `
 		UPDATE articles
-		SET slug = $3, title = $4, body = $5, region_id = $6, revision = revision + 1
+		SET slug = $3, title = $4, body = $5, region_id = $6, revision = revision + 1,
+		    character_profile = coalesce($8, character_profile)
 		WHERE id = $1 AND revision = $2 AND status = 'draft' AND kind = $7
-		RETURNING revision, status, review_note`
+		RETURNING revision, status, review_note, character_profile`
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		a := &draft.Article
-		err := tx.QueryRow(ctx, query, a.ID, draft.Revision, a.Slug, a.Title, a.Body, a.RegionID, a.Kind).
-			Scan(&draft.Revision, &a.Status, &a.ReviewNote)
+		err := tx.QueryRow(ctx, query, a.ID, draft.Revision, a.Slug, a.Title, a.Body, a.RegionID, a.Kind, draft.Profile).
+			Scan(&draft.Revision, &a.Status, &a.ReviewNote, &draft.Profile)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrConflict
 		}

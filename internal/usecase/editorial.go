@@ -38,6 +38,7 @@ type ManagedArticle struct {
 	Media    []DraftMedia
 	Event    *EventTiming
 	Marker   *MarkerPosition
+	Profile  *domain.CharacterProfile
 }
 
 // EditorialStore returns ErrNotFound for missing articles. Article writes are
