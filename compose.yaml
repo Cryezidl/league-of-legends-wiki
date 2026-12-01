@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: runeterra_wiki
+      POSTGRES_USER: wiki
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wiki-local-db-password}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "wiki", "-d", "runeterra_wiki"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./db/migrations/0001_init.sql:/docker-entrypoint-initdb.d/0001_init.sql:ro
+      - ./db/migrations/0002_article_media_lookup.sql:/docker-entrypoint-initdb.d/0002_article_media_lookup.sql:ro
+      - ./db/migrations/0003_auth.sql:/docker-entrypoint-initdb.d/0003_auth.sql:ro
+      - ./db/demo.sql:/docker-entrypoint-initdb.d/9999_demo.sql:ro
+
+  wiki:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://wiki@db:5432/runeterra_wiki?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD:-wiki-local-db-password}
+      WIKI_EDITOR_PASSWORD: ${WIKI_EDITOR_PASSWORD:-editor-demo-12345}
+      WIKI_MODERATOR_PASSWORD: ${WIKI_MODERATOR_PASSWORD:-moderator-demo-12345}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        /usr/local/bin/wiki -init-users
+        exec /usr/local/bin/wiki
+    ports:
+      - "127.0.0.1:${WIKI_PORT:-8080}:8080"
+    volumes:
+      - media_data:/var/lib/wiki/media
+
+volumes:
+  postgres_data:
+  media_data:
