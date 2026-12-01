@@ -20,6 +20,7 @@ import (
 	"runeterra-wiki/internal/localmedia"
 	"runeterra-wiki/internal/postgres"
 	"runeterra-wiki/internal/usecase"
+	"runeterra-wiki/internal/web"
 )
 
 func main() {
@@ -82,6 +83,7 @@ func run(ctx context.Context, initUsers bool) error {
 	mux := http.NewServeMux()
 	httpapi.RegisterPublic(mux, usecase.NewPublic(store), images)
 	httpapi.RegisterEditorial(mux, usecase.NewEditorial(store), auth, images, secureCookie)
+	web.Register(mux)
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
