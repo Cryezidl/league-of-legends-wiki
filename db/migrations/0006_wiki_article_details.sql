@@ -1,6 +1,10 @@
 ALTER TABLE articles
+    DROP CONSTRAINT articles_kind_check,
+    ADD CONSTRAINT articles_kind_check CHECK (kind IN ('region', 'location', 'character', 'event', 'item')),
     ADD COLUMN IF NOT EXISTS region_details jsonb
-        CHECK (region_details IS NULL OR (kind = 'region' AND jsonb_typeof(region_details) = 'object'));
+        CHECK (region_details IS NULL OR (kind = 'region' AND jsonb_typeof(region_details) = 'object')),
+    ADD COLUMN IF NOT EXISTS item_details jsonb
+        CHECK (item_details IS NULL OR (kind = 'item' AND jsonb_typeof(item_details) = 'object'));
 
 ALTER TABLE article_relations
     DROP CONSTRAINT article_relations_kind_check,

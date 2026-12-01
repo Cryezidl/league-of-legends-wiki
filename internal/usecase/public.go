@@ -69,6 +69,7 @@ type ArticlePage struct {
 	Media         []MediaItem
 	Profile       *domain.CharacterProfile
 	RegionDetails *domain.RegionDetails
+	ItemDetails   *domain.ItemDetails
 }
 
 type TimelineEntry struct {
@@ -105,9 +106,7 @@ func NewPublic(reader PublishedReader) Public {
 }
 
 func (s Public) Search(ctx context.Context, filter ArticleFilter) ([]ArticleCard, error) {
-	switch filter.Kind {
-	case "", domain.KindRegion, domain.KindLocation, domain.KindCharacter, domain.KindEvent:
-	default:
+	if filter.Kind != "" && !filter.Kind.Valid() {
 		return nil, domain.ErrInvalidArticleKind
 	}
 	page, err := filter.Page.normalized()

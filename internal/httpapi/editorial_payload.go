@@ -21,6 +21,7 @@ type draftBody struct {
 	Marker        *usecase.MarkerPosition  `json:"marker"`
 	Profile       *domain.CharacterProfile `json:"profile,omitempty"`
 	RegionDetails *domain.RegionDetails    `json:"region_details,omitempty"`
+	ItemDetails   *domain.ItemDetails      `json:"item_details,omitempty"`
 }
 
 type managedArticle struct {
@@ -35,7 +36,7 @@ func (draft draftBody) input() usecase.DraftInput {
 	return usecase.DraftInput{
 		Kind: draft.Kind, Slug: draft.Slug, Title: draft.Title, Body: draft.Body, RegionID: draft.RegionID,
 		Links: draft.Links, Media: draft.Media, Event: draft.Event, Marker: draft.Marker,
-		Profile: draft.Profile, RegionDetails: draft.RegionDetails,
+		Profile: draft.Profile, RegionDetails: draft.RegionDetails, ItemDetails: draft.ItemDetails,
 	}
 }
 
@@ -48,7 +49,7 @@ func managedArticleResponse(item usecase.ManagedArticle) managedArticle {
 			Body:        a.Body, RegionID: a.RegionID,
 			Links: append([]usecase.DraftLink{}, item.Links...), Media: append([]usecase.DraftMedia{}, item.Media...),
 			Event: item.Event, Marker: item.Marker, Profile: item.Profile,
-			RegionDetails: item.RegionDetails,
+			RegionDetails: item.RegionDetails, ItemDetails: item.ItemDetails,
 		},
 	}
 }

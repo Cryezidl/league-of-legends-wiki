@@ -14,7 +14,17 @@ const (
 	KindLocation  ArticleKind = "location"
 	KindCharacter ArticleKind = "character"
 	KindEvent     ArticleKind = "event"
+	KindItem      ArticleKind = "item"
 )
+
+func (kind ArticleKind) Valid() bool {
+	switch kind {
+	case KindRegion, KindLocation, KindCharacter, KindEvent, KindItem:
+		return true
+	default:
+		return false
+	}
+}
 
 type ArticleStatus string
 
@@ -45,9 +55,7 @@ type Article struct {
 }
 
 func NewArticle(kind ArticleKind, slug, title string) (Article, error) {
-	switch kind {
-	case KindRegion, KindLocation, KindCharacter, KindEvent:
-	default:
+	if !kind.Valid() {
 		return Article{}, ErrInvalidArticleKind
 	}
 

@@ -67,6 +67,7 @@ type articlePage struct {
 	Media         []mediaItem              `json:"media"`
 	Profile       *domain.CharacterProfile `json:"profile,omitempty"`
 	RegionDetails *regionPageDetails       `json:"region_details,omitempty"`
+	ItemDetails   *domain.ItemDetails      `json:"item_details,omitempty"`
 }
 
 type regionPageDetails struct {
@@ -104,6 +105,11 @@ func articleResponse(page usecase.ArticlePage) articlePage {
 	switch page.Article.Kind {
 	case domain.KindRegion:
 		result.RegionDetails = regionDetailsResponse(page)
+	case domain.KindItem:
+		result.ItemDetails = page.ItemDetails
+		if result.ItemDetails == nil {
+			result.ItemDetails = &domain.ItemDetails{}
+		}
 	}
 	for _, link := range page.Related {
 		result.Related = append(result.Related, relatedArticle{

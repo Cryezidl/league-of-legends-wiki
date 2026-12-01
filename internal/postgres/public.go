@@ -22,7 +22,7 @@ func New(pool *pgxpool.Pool) *Store {
 
 var _ usecase.PublishedReader = (*Store)(nil)
 
-const articleCoverImage = `coalesce(CASE WHEN a.kind = 'character' THEN (
+const articleCoverImage = `coalesce(CASE WHEN a.kind IN ('character', 'item') THEN (
 	SELECT am.media_id
 	FROM article_media am JOIN media m ON m.id = am.media_id
 	WHERE am.article_id = a.id AND m.kind = 'image'
@@ -70,7 +70,7 @@ func (s *Store) PublishedArticle(ctx context.Context, slug string) (usecase.Arti
 	err := pgx.BeginTxFunc(ctx, s.pool, options, func(tx pgx.Tx) error {
 		const query = `
 			SELECT a.id, a.slug, a.title, a.kind, a.body, region.slug, region.title,
-			       details.character_profile, details.region_details
+			       details.character_profile, details.region_details, details.item_details
 			FROM published_articles a
 			JOIN articles details ON details.id = a.id
 			LEFT JOIN published_articles region ON region.id = a.region_id AND region.kind = 'region'
@@ -79,7 +79,7 @@ func (s *Store) PublishedArticle(ctx context.Context, slug string) (usecase.Arti
 		var regionSlug, regionTitle *string
 		err := tx.QueryRow(ctx, query, slug).Scan(
 			&id, &page.Article.Slug, &page.Article.Title, &page.Article.Kind, &page.Body,
-			&regionSlug, &regionTitle, &page.Profile, &page.RegionDetails,
+			&regionSlug, &regionTitle, &page.Profile, &page.RegionDetails, &page.ItemDetails,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrNotFound

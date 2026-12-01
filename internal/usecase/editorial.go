@@ -41,6 +41,7 @@ type ManagedArticle struct {
 	Marker        *MarkerPosition
 	Profile       *domain.CharacterProfile
 	RegionDetails *domain.RegionDetails
+	ItemDetails   *domain.ItemDetails
 }
 
 // EditorialStore returns ErrNotFound for missing articles. Article writes are
@@ -164,6 +165,9 @@ func (s Editorial) EditDraft(ctx context.Context, role Role, id domain.ArticleID
 	if input.Kind == current.Article.Kind {
 		if input.RegionDetails == nil {
 			input.RegionDetails = current.RegionDetails
+		}
+		if input.ItemDetails == nil {
+			input.ItemDetails = current.ItemDetails
 		}
 	}
 	draft, err := input.prepare(id)

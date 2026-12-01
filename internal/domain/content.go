@@ -32,6 +32,11 @@ type RegionDetails struct {
 	ConnectionNames     []string `json:"connection_names,omitempty"`
 }
 
+type ItemDetails struct {
+	Type   string `json:"type,omitempty"`
+	Origin string `json:"origin,omitempty"`
+}
+
 var ErrInvalidMapCoordinates = errors.New("map coordinates must be between 0 and 1")
 
 type MapMarker struct {

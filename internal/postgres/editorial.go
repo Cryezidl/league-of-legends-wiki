@@ -52,7 +52,7 @@ func (s *Store) ListByStatus(ctx context.Context, status domain.ArticleStatus, p
 func (s *Store) Find(ctx context.Context, id domain.ArticleID) (usecase.ManagedArticle, error) {
 	const query = `
 		SELECT a.id, a.kind, a.slug, a.title, a.body, a.status, a.review_note, a.region_id, a.revision,
-		       e.time_label, e.timeline_order, m.x, m.y, a.character_profile, a.region_details
+		       e.time_label, e.timeline_order, m.x, m.y, a.character_profile, a.region_details, a.item_details
 		FROM articles a
 		LEFT JOIN event_details e ON e.article_id = a.id
 		LEFT JOIN map_markers m ON m.article_id = a.id
@@ -66,7 +66,7 @@ func (s *Store) Find(ctx context.Context, id domain.ArticleID) (usecase.ManagedA
 		var x, y *float64
 		err := tx.QueryRow(ctx, query, id).Scan(
 			&a.ID, &a.Kind, &a.Slug, &a.Title, &a.Body, &a.Status, &a.ReviewNote, &a.RegionID, &item.Revision,
-			&timeLabel, &order, &x, &y, &item.Profile, &item.RegionDetails,
+			&timeLabel, &order, &x, &y, &item.Profile, &item.RegionDetails, &item.ItemDetails,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrNotFound
@@ -90,13 +90,13 @@ func (s *Store) Find(ctx context.Context, id domain.ArticleID) (usecase.ManagedA
 
 func (s *Store) InsertDraft(ctx context.Context, draft usecase.ManagedArticle) (usecase.ManagedArticle, error) {
 	const query = `
-		INSERT INTO articles (kind, slug, title, body, region_id, character_profile, region_details)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO articles (kind, slug, title, body, region_id, character_profile, region_details, item_details)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, revision, status, review_note`
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		a := &draft.Article
 		if err := tx.QueryRow(ctx, query, a.Kind, a.Slug, a.Title, a.Body, a.RegionID,
-			draft.Profile, draft.RegionDetails).
+			draft.Profile, draft.RegionDetails, draft.ItemDetails).
 			Scan(&a.ID, &draft.Revision, &a.Status, &a.ReviewNote); err != nil {
 			return err
 		}
@@ -116,7 +116,7 @@ func (s *Store) UpdateArticle(ctx context.Context, draft usecase.ManagedArticle,
 		        $8::jsonb || CASE WHEN character_profile ? '_legacy'
 		            THEN jsonb_build_object('_legacy', character_profile->'_legacy') ELSE '{}' END,
 		        character_profile) ELSE NULL END,
-		    region_details = $11
+		    region_details = $11, item_details = $12
 		WHERE id = $1 AND revision = $2 AND status = $9 AND status IN ('draft', 'published') AND kind = $10
 		  AND (status = 'draft' OR kind = $7)
 		RETURNING revision, status, review_note, character_profile`
@@ -128,7 +128,7 @@ func (s *Store) UpdateArticle(ctx context.Context, draft usecase.ManagedArticle,
 			}
 		}
 		err := tx.QueryRow(ctx, query, a.ID, draft.Revision, a.Slug, a.Title, a.Body, a.RegionID, a.Kind, draft.Profile,
-			a.Status, previousKind, draft.RegionDetails).
+			a.Status, previousKind, draft.RegionDetails, draft.ItemDetails).
 			Scan(&draft.Revision, &a.Status, &a.ReviewNote, &draft.Profile)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return usecase.ErrConflict

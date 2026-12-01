@@ -270,7 +270,7 @@ paths:
                 revision: { type: integer, format: int64, minimum: 1 }
                 field:
                   type: string
-                  description: title, body, region_id, event, marker, links, media, region_details, region_links.
+                  description: title, body, region_id, event, marker, links, media, region_details, region_links, item_details.
                 value:
                   description: >-
                     Новое значение целиком. Для region_links передайте links, representative_names и connection_names.
@@ -549,7 +549,7 @@ components:
         - $ref: '#/components/schemas/ArticleCard'
         - type: object
           properties:
-            body: { type: string, description: 'Текст статьи.' }
+            body: { type: string, description: 'Текст статьи. Для предмета это история.' }
             region_id: { type: [integer, 'null'], format: int64, minimum: 1 }
             profile:
               description: Сведения для статьи персонажа. При обновлении пропущенное поле или null сохраняет прежний профиль, пустой объект очищает его.
@@ -560,6 +560,11 @@ components:
               description: Поля региона. При обновлении черновика отсутствие поля или null сохраняет прежние данные, пустой объект очищает поля.
               anyOf:
                 - $ref: '#/components/schemas/RegionDetails'
+                - type: 'null'
+            item_details:
+              description: Поля предмета. При обновлении черновика отсутствие поля или null сохраняет прежние данные, пустой объект очищает поля.
+              anyOf:
+                - $ref: '#/components/schemas/ItemDetails'
                 - type: 'null'
             links:
               type: array
@@ -613,7 +618,7 @@ components:
         youtube_video_id: { type: string }
     ArticleKind:
       type: string
-      enum: [region, location, character, event]
+      enum: [region, location, character, event, item]
     ArticleCard:
       type: object
       required: [slug, title, kind]
@@ -626,7 +631,7 @@ components:
         - $ref: '#/components/schemas/ArticleCard'
         - type: object
           properties:
-            image_url: { type: string, description: Путь к первой иллюстрации персонажа. }
+            image_url: { type: string, description: Путь к первой иллюстрации персонажа или предмета. }
     CharacterProfile:
       type: object
       additionalProperties: false
@@ -725,6 +730,11 @@ components:
           type: array
           description: Названия связей без прикреплённой статьи.
           items: { type: string, minLength: 1 }
+    ItemDetails:
+      type: object
+      properties:
+        type: { type: string, description: Тип предмета. }
+        origin: { type: string, description: Происхождение предмета. }
     RegionPageDetails:
       allOf:
         - $ref: '#/components/schemas/RegionDetails'
@@ -748,6 +758,7 @@ components:
         article: { $ref: '#/components/schemas/ArticleCard' }
         profile: { $ref: '#/components/schemas/CharacterProfile' }
         region_details: { $ref: '#/components/schemas/RegionPageDetails' }
+        item_details: { $ref: '#/components/schemas/ItemDetails' }
         body: { type: string, description: 'Текст статьи. Для предмета это история, для события — описание события.' }
         region:
           oneOf:

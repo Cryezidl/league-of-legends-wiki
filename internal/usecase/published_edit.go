@@ -44,7 +44,7 @@ func (s Editorial) EditPublished(ctx context.Context, role Role, slug string, ed
 	input := DraftInput{
 		Kind: a.Kind, Slug: a.Slug, Title: a.Title, Body: a.Body, RegionID: a.RegionID,
 		Links: current.Links, Media: current.Media, Event: current.Event, Marker: current.Marker, Profile: current.Profile,
-		RegionDetails: current.RegionDetails,
+		RegionDetails: current.RegionDetails, ItemDetails: current.ItemDetails,
 	}
 	if err := edit.apply(&input); err != nil {
 		return ManagedArticle{}, err
@@ -109,6 +109,11 @@ func (edit PublishedEdit) apply(input *DraftInput) error {
 		details.RepresentativeNames, details.ConnectionNames = *change.RepresentativeNames, *change.ConnectionNames
 		input.RegionDetails, input.Links = &details, *change.Links
 		return nil
+	case "item_details":
+		if input.Kind != domain.KindItem {
+			return ErrInvalidInput
+		}
+		return replaceEditValue(edit.Value, &input.ItemDetails)
 	case "media":
 		return replaceEditValue(edit.Value, &input.Media)
 	default:

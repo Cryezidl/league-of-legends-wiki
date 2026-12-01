@@ -217,10 +217,9 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 		moderator.json(http.MethodPost, path+"/publish", revisionBody(draft.Revision+1), 204, nil)
 	}
 
-	var luxRef, sylasRef, freljord resourceID
+	var luxRef, sylasRef resourceID
 	editor.json(http.MethodGet, "/api/editorial/references/lux", "", 200, &luxRef)
 	editor.json(http.MethodGet, "/api/editorial/references/sylas", "", 200, &sylasRef)
-	editor.json(http.MethodGet, "/api/editorial/references/freljord", "", 200, &freljord)
 	const regionURL = "/api/articles/demacia"
 	var regionPage struct {
 		Body    string `json:"body"`
@@ -272,10 +271,36 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 		t.Fatalf("public region details = %+v", details)
 	}
 
+	editor.json(http.MethodPost, articles, fmt.Sprintf(`{"kind":"item","slug":"test-item-details","title":"Item",
+		"body":"Item history","item_details":{"type":"Artifact","origin":"Demacia"},
+		"media":[{"media_id":%d,"position":0},{"media_id":%d,"position":1}]}`, video.ID, illustration.ID), 201, &draft)
+	publish(draft)
+	var itemPage struct {
+		Body    string `json:"body"`
+		Details struct {
+			Type   string `json:"type"`
+			Origin string `json:"origin"`
+		} `json:"item_details"`
+	}
+	anonymous.json(http.MethodGet, "/api/articles/test-item-details", "", 200, &itemPage)
+	if itemPage.Body != "Item history" || itemPage.Details.Type != "Artifact" || itemPage.Details.Origin != "Demacia" {
+		t.Fatalf("public item = %+v", itemPage)
+	}
+	var catalog struct {
+		Items []struct {
+			Slug     string `json:"slug"`
+			ImageURL string `json:"image_url"`
+		} `json:"items"`
+	}
+	anonymous.json(http.MethodGet, "/api/articles?type=item", "", 200, &catalog)
+	if len(catalog.Items) != 1 || catalog.Items[0].Slug != "test-item-details" || catalog.Items[0].ImageURL != imageURL {
+		t.Fatalf("item catalog = %+v", catalog.Items)
+	}
+
 	editor.json(http.MethodGet, regionEditURL, "", 200, &editing)
 	links := fmt.Sprintf(`[{"target_id":%d,"kind":"region_representative"},
 		{"target_id":%d,"kind":"region_related_character"},{"target_id":%d,"kind":"region_connection"}]`,
-		luxRef.ID, sylasRef.ID, freljord.ID)
+		luxRef.ID, sylasRef.ID, draft.ID)
 	namedRegion := fmt.Sprintf(`{"links":%s,"representative_names":["Треш"],"connection_names":["Другой артефакт"]}`, links)
 	patchField(regionEditURL, editing.Revision, "region_links", namedRegion, 200, &saved)
 	regionPage.Details.RepresentativeNames = nil
@@ -283,7 +308,7 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	anonymous.json(http.MethodGet, regionURL, "", 200, &regionPage)
 	if len(regionPage.Details.RepresentativeNames) != 1 || regionPage.Details.RepresentativeNames[0] != "Треш" ||
 		len(regionPage.Details.ConnectionNames) != 1 || regionPage.Details.ConnectionNames[0] != "Другой артефакт" ||
-		len(regionPage.Details.Connections) != 2 || regionPage.Details.Connections[1].Slug != "freljord" {
+		len(regionPage.Details.Connections) != 2 || regionPage.Details.Connections[1].Slug != "test-item-details" {
 		t.Fatalf("region references with names and article = %+v", regionPage.Details)
 	}
 

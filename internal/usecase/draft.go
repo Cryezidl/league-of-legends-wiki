@@ -48,6 +48,7 @@ type DraftInput struct {
 	Marker        *MarkerPosition
 	Profile       *domain.CharacterProfile
 	RegionDetails *domain.RegionDetails
+	ItemDetails   *domain.ItemDetails
 }
 
 func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
@@ -107,6 +108,9 @@ func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
 		}
 		input.RegionDetails = &normalized
 	}
+	if input.ItemDetails != nil && article.Kind != domain.KindItem {
+		return ManagedArticle{}, fmt.Errorf("%w: item details require an item", ErrInvalidInput)
+	}
 
 	return ManagedArticle{
 		Article:       article,
@@ -116,6 +120,7 @@ func (input DraftInput) prepare(id domain.ArticleID) (ManagedArticle, error) {
 		Marker:        input.Marker,
 		Profile:       input.Profile,
 		RegionDetails: input.RegionDetails,
+		ItemDetails:   input.ItemDetails,
 	}, nil
 }
 
