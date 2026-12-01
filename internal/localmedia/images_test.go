@@ -2,6 +2,7 @@ package localmedia
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"image"
 	"image/png"
@@ -52,5 +53,32 @@ func TestImagesRoundTrip(t *testing.T) {
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("unexpected files after rejected uploads and removal: %v, %v", entries, err)
+	}
+}
+
+func TestImagesStoreWebP(t *testing.T) {
+	const pixel = "UklGRhoAAABXRUJQVlA4TA4AAAAvAUAAAAcQEf0PRET/Aw=="
+	store, err := NewImages(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+
+	reader := base64.NewDecoder(base64.StdEncoding, strings.NewReader(pixel))
+	key, err := store.Save(reader)
+	if err != nil || !strings.HasSuffix(key, ".webp") {
+		t.Fatalf("save WebP = %q, %v", key, err)
+	}
+	file, err := store.Open(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(file)
+	file.Close()
+	if err != nil || base64.StdEncoding.EncodeToString(got) != pixel {
+		t.Fatalf("stored WebP did not round-trip: %v", err)
+	}
+	if err := store.Remove(key); err != nil {
+		t.Fatal(err)
 	}
 }

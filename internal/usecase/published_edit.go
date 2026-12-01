@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 
 	"runeterra-wiki/internal/domain"
 )
@@ -130,9 +131,78 @@ func (edit PublishedEdit) apply(input *DraftInput) error {
 		return replaceEditValue(edit.Value, &input.ItemDetails)
 	case "media":
 		return replaceEditValue(edit.Value, &input.Media)
+	case "character_regions", "character_connections", "character_media":
+		if input.Kind != domain.KindCharacter {
+			return ErrInvalidInput
+		}
+		return edit.applyCharacterGroup(input)
 	default:
-		return ErrInvalidInput
+		field, ok := strings.CutPrefix(edit.Field, "profile.")
+		if !ok || field == "" || field != strings.ToLower(field) || input.Kind != domain.KindCharacter || len(edit.Value) == 0 {
+			return ErrInvalidInput
+		}
+		return patchCharacterField(input, field, edit.Value)
 	}
+}
+
+func (edit PublishedEdit) applyCharacterGroup(input *DraftInput) error {
+	var profile domain.CharacterProfile
+	if input.Profile != nil {
+		profile = *input.Profile
+	}
+	switch edit.Field {
+	case "character_regions":
+		var change struct {
+			Links   *[]DraftLink              `json:"links"`
+			Regions *[]domain.CharacterRegion `json:"regions"`
+		}
+		if err := decodeEditValue(edit.Value, &change); err != nil || change.Links == nil || change.Regions == nil {
+			return ErrInvalidInput
+		}
+		if err := replaceCharacterLinks(input, domain.RelationCharacterRegion, *change.Links); err != nil {
+			return err
+		}
+		profile.Regions = *change.Regions
+	case "character_connections":
+		var change struct {
+			Connections *[]domain.CharacterConnection `json:"connections"`
+			Links       *[]DraftLink                  `json:"links"`
+		}
+		if err := decodeEditValue(edit.Value, &change); err != nil || change.Connections == nil || change.Links == nil {
+			return ErrInvalidInput
+		}
+		if err := replaceCharacterLinks(input, domain.RelationCharacterRelationship, *change.Links); err != nil {
+			return err
+		}
+		profile.Connections = *change.Connections
+	case "character_media":
+		var change struct {
+			Media     *[]DraftMedia               `json:"media"`
+			Resources *[]domain.CharacterResource `json:"resources"`
+		}
+		if err := decodeEditValue(edit.Value, &change); err != nil || change.Media == nil || change.Resources == nil {
+			return ErrInvalidInput
+		}
+		input.Media, profile.Resources = *change.Media, *change.Resources
+	}
+	input.Profile = &profile
+	return nil
+}
+
+func replaceCharacterLinks(input *DraftInput, kind domain.RelationKind, replacement []DraftLink) error {
+	for _, link := range replacement {
+		if link.Kind != kind {
+			return ErrInvalidInput
+		}
+	}
+	links := make([]DraftLink, 0, len(input.Links)+len(replacement))
+	for _, link := range input.Links {
+		if link.Kind != kind {
+			links = append(links, link)
+		}
+	}
+	input.Links = append(links, replacement...)
+	return nil
 }
 
 func setEditText(value []byte, target *string) error {
@@ -159,5 +229,30 @@ func decodeEditValue(value []byte, target any) error {
 	if err := decoder.Decode(target); err != nil {
 		return ErrInvalidInput
 	}
+	return nil
+}
+
+func patchCharacterField(input *DraftInput, field string, value json.RawMessage) error {
+	// Merge one key so an edit can't erase unrelated facts or resources.
+	values := make(map[string]json.RawMessage)
+	if input.Profile != nil {
+		existing, err := json.Marshal(input.Profile)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(existing, &values); err != nil {
+			return err
+		}
+	}
+	values[field] = value
+	merged, err := json.Marshal(values)
+	if err != nil {
+		return ErrInvalidInput
+	}
+	var profile domain.CharacterProfile
+	if err := decodeEditValue(merged, &profile); err != nil {
+		return err
+	}
+	input.Profile = &profile
 	return nil
 }

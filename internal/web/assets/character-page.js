@@ -1,5 +1,5 @@
-import { articleURL, empty, link, loading, node, requestJSON, sourceLink } from "./ui.js";
-import { abilityList, characterFactGroups, characterFactValue, characterRegionFields, readingSections } from "./character-profile.js";
+import { articleURL, empty, link, node, requestJSON, sourceLink } from "./ui.js";
+import { abilityList, characterFactGroups, factValue, profileImage, readingSections } from "./character-profile.js";
 
 export const characterPortraits = {
   ashe: "/assets/ashe.webp",
@@ -28,8 +28,8 @@ function gallery(images) {
   const close = node("button", { class: "button secondary", type: "submit", "aria-label": "Закрыть галерею" }, "×");
   const image = node("img", { class: "character-gallery-image" });
   const caption = node("figcaption", { "aria-live": "polite" });
-  const options = images.map(({ src, title }) => node("button", { class: "character-gallery-option", type: "button" },
-    node("img", { src, alt: "", loading: "lazy" }), node("span", {}, title)));
+  const options = images.length > 1 ? images.map(({ src, title }) => node("button", { class: "character-gallery-option", type: "button" },
+    node("img", { src, alt: "", loading: "lazy" }), node("span", {}, title))) : [];
 
   function show(index) {
     const { src, title, alt, source } = images[index];
@@ -42,7 +42,7 @@ function gallery(images) {
   dialog.append(node("header", {},
     node("h2", { id: "character-gallery-title" }, "Иллюстрации"), node("form", { method: "dialog" }, close)),
   node("figure", {}, image, caption));
-  if (images.length > 1) dialog.append(node("div", { class: "character-gallery-options", role: "group",
+  if (options.length) dialog.append(node("div", { class: "character-gallery-options", role: "group",
     "aria-label": "Выбрать иллюстрацию" }, ...options));
 
   const trigger = node("button", {
@@ -91,21 +91,25 @@ function profileFacts(page, regions) {
     return node("div", {}, node("dt", {}, label), node("dd", {}, ...values));
   }
   const groups = characterFactGroups.flatMap(([heading, fields]) => {
-    const rows = fields.filter(([key]) => profile[key]?.trim())
-      .map(([key, label]) => row(label, characterFactValue(key, profile[key])));
+    const rows = fields.flatMap(([key, label]) => {
+      const value = profile[key];
+      return value?.length ? [row(label, factValue(value))] : [];
+    });
+    const includesRegion = fields.some(([key]) => key === "occupations");
     if (fields.some(([key]) => key === "full_name") && profile.nicknames?.length) {
-      rows.splice(1, 0, row("Прозвища", node("ul", { class: "character-nicknames" }, ...profile.nicknames.map(({ name, giver }) =>
+      rows.push(row("Другие имена", node("ul", { class: "character-nicknames" }, ...profile.nicknames.map(({ name, giver }) =>
         node("li", {}, giver ? publishedReference(giver, "character", name) : node("strong", {}, name))))));
     }
-    if (fields.some(([key]) => key === "occupation")) {
-      const positions = characterRegionFields.filter(([key]) => profile[key]?.name);
-      for (const [key, title] of positions) rows.push(row(title, publishedReference(profile[key], "region")));
-      const assigned = new Set(positions.map(([key]) => profile[key].slug));
+    if (includesRegion) {
+      const positions = profile.regions || [];
+      for (const place of positions) rows.push(row(place.label || "Регион", publishedReference(place, "region")));
+      const assigned = new Set(positions.map(place => place.slug));
       const otherRegions = regions.filter(card => !assigned.has(card.slug));
       if (otherRegions.length) rows.push(row(otherRegions.length === 1 ? "Регион" : "Регионы",
         ...otherRegions.map(card => link(card.title, articleURL(card.slug), "text-link"))));
     }
-    return rows.length ? [node("section", {}, node("h2", {}, heading), node("dl", {}, ...rows))] : [];
+    const attrs = includesRegion ? { class: "character-life-facts" } : {};
+    return rows.length ? [node("section", attrs, node("h2", {}, heading), node("dl", {}, ...rows))] : [];
   });
 
   const connections = [...(profile.connections || [])];
@@ -133,55 +137,29 @@ function profileFacts(page, regions) {
   return details;
 }
 
-function profileTimeline(slug) {
-  const params = new URLSearchParams({ character: slug });
-  const timelineURL = `/timeline?${params}`;
-  params.set("limit", "12");
-  const content = node("div", {}, loading());
-  requestJSON(`/api/timeline?${params}`).then(({ items }) => {
-    if (!items.length) {
-      content.replaceChildren(empty("В хронологии пока нет событий с этим персонажем."));
-      return;
-    }
-
-    const detail = node("div", { class: "character-event-detail", "aria-live": "polite" });
-    const descriptions = new Map();
-    let active = null;
-    const buttons = items.map(({ article, time_label }) => node("button", {
-      class: "character-milestone", type: "button", "aria-pressed": "false",
-    }, node("span", {}, time_label || "Время неизвестно"), node("strong", {}, article.title)));
-
-    async function show(index) {
-      active = index;
-      buttons.forEach((button, position) => button.setAttribute("aria-pressed", String(position === index)));
-      const event = items[index].article;
-      const heading = node("h3", {}, event.title);
-      const copy = node("p", {}, "Загрузка описания…");
-      detail.replaceChildren(heading, copy, link("Открыть статью о событии", articleURL(event.slug), "text-link"));
-      try {
-        if (!descriptions.has(event.slug)) {
-          descriptions.set(event.slug, requestJSON(`/api/articles/${encodeURIComponent(event.slug)}`).catch(error => {
-            descriptions.delete(event.slug);
-            throw error;
-          }));
-        }
-        const { body } = await descriptions.get(event.slug);
-        if (active === index) copy.textContent = body.trim().split(/\n\s*\n/, 1)[0] || "Описание события пока не добавлено.";
-      } catch {
-        if (active === index) copy.textContent = "Не удалось загрузить описание.";
-      }
-    }
-
-    buttons.forEach((button, index) => button.addEventListener("click", () => show(index)));
-    content.replaceChildren(node("div", { class: "character-milestones", role: "group", "aria-label": "События персонажа" },
-      ...buttons), detail);
-    show(0);
-  }).catch(() => content.replaceChildren(empty("Не удалось загрузить хронологию.")));
-
-  return node("section", { class: "character-section", "aria-labelledby": "character-timeline-title" },
+function profileTimeline(slug, stages) {
+  const section = node("section", { class: "character-section", "aria-labelledby": "character-timeline-title" },
     node("div", { class: "character-section-heading" },
-      node("h2", { id: "character-timeline-title" }, "Хронология"), link("Открыть таймлайн", timelineURL, "text-link")),
-    content);
+      node("h2", { id: "character-timeline-title" }, "Хронология"),
+      link("Открыть таймлайн", `/timeline?${new URLSearchParams({ character: slug })}`, "text-link")));
+  if (!stages?.length) {
+    section.append(empty("Этапы биографии пока не добавлены."));
+    return section;
+  }
+  const detail = node("div", { class: "character-event-detail", "aria-live": "polite" });
+  const buttons = stages.map(({ title }) => node("button", {
+    class: "character-milestone", type: "button", "aria-pressed": "false",
+  }, node("strong", {}, title)));
+  function show(index) {
+    const { title, body, event_slug, image_id } = stages[index];
+    buttons.forEach((button, position) => button.setAttribute("aria-pressed", String(position === index)));
+    detail.replaceChildren(node("h3", {}, title), node("p", {}, body), ...profileImage(image_id, title));
+    if (event_slug) detail.append(link("Открыть статью о событии", articleURL(event_slug), "text-link"));
+  }
+  buttons.forEach((button, index) => button.addEventListener("click", () => show(index)));
+  section.append(node("div", { class: "character-milestones", role: "group", "aria-label": "Этапы биографии" }, ...buttons), detail);
+  show(0);
+  return section;
 }
 
 export function characterPage(page, videos) {
@@ -192,9 +170,10 @@ export function characterPage(page, videos) {
   const images = characterImages(page);
   const [first, ...rest] = body.trim().split(/\n\s*\n/);
   const longIntro = first.length > 320;
-  const excerpt = longIntro ? first.slice(0, 320).replace(/\s+\S*$/, "").trimEnd() + "…" : first;
+  const legacyExcerpt = longIntro ? first.slice(0, 320).replace(/\s+\S*$/, "").trimEnd() + "…" : first;
   const biography = longIntro ? body.trim() : rest.join("\n\n");
   const data = page.profile || {};
+  const excerpt = data.summary ?? legacyExcerpt;
   const identity = node("div", { class: "character-identity" }, node("h1", {}, article.title));
   if (region) identity.prepend(link(region.title, articleURL(region.slug), "text-link"));
   if (data.titles?.trim()) identity.append(node("p", { class: "character-epithet" }, data.titles));
@@ -212,7 +191,7 @@ export function characterPage(page, videos) {
   const profile = node("article", { class: "character-page" },
     node("nav", { class: "breadcrumbs", "aria-label": "Путь к статье" }, link("Персонажи", "/characters")),
     node("div", { class: "character-header" }, hero, profileFacts(page, regions)),
-    profileTimeline(article.slug));
+    profileTimeline(article.slug, data.biography));
   if (biography) profile.append(node("section", { class: "character-section" },
     node("h2", {}, "Биография"), node("div", { class: "article-body" }, biography)));
   if (data.traits?.trim()) profile.append(node("section", { class: "character-section" },

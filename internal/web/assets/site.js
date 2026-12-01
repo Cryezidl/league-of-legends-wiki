@@ -8,6 +8,7 @@ const groupNames = {
   location: "Локации",
   character: "Персонажи",
   event: "События",
+  item: "Предметы",
 };
 const pageSize = 12;
 const videoPosters = { "aR-KAldshAE": "/assets/warriors.webp" };
@@ -57,12 +58,16 @@ function markNavigation(path) {
   }
 }
 
-function regionCard(card, page) {
+function regionIllustration(card, page) {
   const media = page?.media.find(item => item.kind === "image" && publicImageURL.test(item.image_url));
-  const illustration = media
+  return media
     ? { src: media.image_url, alt: media.caption || media.title || card.title }
     : Object.hasOwn(regionIllustrations, card.slug) ? regionIllustrations[card.slug] : null;
-  const summary = page?.body.trim().split(/\n\s*\n/, 1)[0];
+}
+
+function regionCard(card, page) {
+  const illustration = regionIllustration(card, page);
+  const summary = page?.region_details?.summary ?? page?.body.trim().split(/\n\s*\n/, 1)[0];
   const body = node("div", { class: "region-copy" },
     node("h3", {}, link(card.title, articleURL(card.slug), "region-title")));
   if (summary) body.append(node("p", {}, summary));
@@ -86,12 +91,34 @@ function articleCard(card, note = "") {
   const content = node("a", { class: "article-card", href: articleURL(card.slug) },
     node("span", { class: `type-label type-${card.kind}` }, kindNames[card.kind] || "Статья"),
     node("span", { class: "article-card-title" }, card.title));
+  if (card.kind === "item" && publicImageURL.test(card.image_url)) {
+    content.prepend(node("img", { class: "item-card-image", src: card.image_url, alt: "", loading: "lazy" }));
+  }
   if (note) content.append(node("span", { class: "card-note" }, note));
   return content;
 }
 
 function cardGrid(items) {
   return node("div", { class: "article-grid" }, ...items.map(item => articleCard(item)));
+}
+
+function articleSection(title, ...content) {
+  return node("section", { class: "article-section" }, node("h2", {}, title), ...content);
+}
+
+function portraitCard(article, description) {
+  const card = articleCard(article, description);
+  if (article.kind === "character") {
+    const portrait = publicImageURL.test(article.image_url) ? article.image_url
+      : Object.hasOwn(characterPortraits, article.slug) ? characterPortraits[article.slug] : "";
+    if (portrait) card.prepend(node("img", { class: "article-card-portrait", src: portrait, alt: "", loading: "lazy" }));
+  }
+  return card;
+}
+
+function referenceGrid(articles, names) {
+  return node("div", { class: "article-grid" }, ...articles.map(article => portraitCard(article)),
+    ...names.map(name => node("div", { class: "article-card" }, node("span", { class: "article-card-title" }, name))));
 }
 
 function timelineTrack(items) {
@@ -136,7 +163,7 @@ function searchForm() {
     id: "search",
     name: "q",
     type: "search",
-    placeholder: "Имя, место или событие",
+    placeholder: "Персонаж, место, событие или предмет",
   });
   return node("form", { class: "atlas-search", action: "/catalog", role: "search" },
     node("label", { for: "search" }, "Поиск по справочнику"),
@@ -169,13 +196,15 @@ function home() {
   );
 }
 
-function items() {
+async function items() {
   setTitle("Предметы");
   markNavigation("/items");
-  main.replaceChildren(heading("Предметы", "Артефакты и оружие, которые встречаются в историях Рунтерры."), directory([
-    { title: "Лук из Истинного льда", description: "Оружие Эш, предводительницы аваросанцев.", href: articleURL("ashe") },
-    { title: "Петрицитовые оковы", description: "Оковы, которые носил Сайлас в заключении.", href: articleURL("sylas") },
-  ]));
+  const offset = offsetFromURL();
+  const results = node("div", { class: "result-list" }, loading());
+  main.replaceChildren(heading("Предметы", "Артефакты и оружие, которые встречаются в историях Рунтерры."), results);
+  const { items } = await get("/api/articles", { type: "item", offset, limit: pageSize + 1 });
+  results.replaceChildren(items.length ? cardGrid(items.slice(0, pageSize)) : empty("Предметы пока не опубликованы."),
+    pagination("/items", {}, offset, items.length > pageSize));
 }
 
 function universes() {
@@ -208,14 +237,18 @@ function pagination(path, filters, offset, hasNext) {
   return bar;
 }
 
-async function articleOptions(kind, q = "") {
-  const choices = [];
+async function listArticleCards(kind, q = "") {
+  const cards = [];
   const limit = 100;
   for (let offset = 0; ; offset += limit) {
     const { items } = await get("/api/articles", { type: kind, q, limit, offset });
-    for (const { slug, title } of items) choices.push([slug, title]);
-    if (items.length < limit) return choices;
+    cards.push(...items);
+    if (items.length < limit) return cards;
   }
+}
+
+async function articleOptions(kind) {
+  return (await listArticleCards(kind)).map(({ slug, title }) => [slug, title]);
 }
 
 async function catalog() {
@@ -225,7 +258,7 @@ async function catalog() {
   const offset = offsetFromURL();
   const results = node("div", { class: "result-list", "aria-live": "polite" }, loading());
   const form = node("form", { class: "filter-bar", action: "/catalog", role: "search" });
-  main.replaceChildren(heading("Каталог", "Поиск по регионам, локациям, персонажам и событиям."), form, results);
+  main.replaceChildren(heading("Каталог", "Поиск по регионам, локациям, персонажам, событиям и предметам."), form, results);
   const regions = await articleOptions("region");
   form.append(
     field("Поиск", node("input", { type: "search", name: "q", value: filters.q, placeholder: "Название или слово из статьи" })),
@@ -304,7 +337,8 @@ function characterPreview(page) {
   const region = page.related.find(item => item.article.kind === "region")?.article;
   const bio = node("div", { class: "character-bio" }, node("h2", {}, card.title));
   if (region) bio.append(node("p", { class: "character-origin" }, link(region.title, articleURL(region.slug))));
-  if (page.body.trim()) bio.append(node("p", { class: "character-summary" }, page.body.trim().split(/\n\s*\n/, 1)[0]));
+  const summary = page.profile?.summary ?? page.body.trim().split(/\n\s*\n/, 1)[0];
+  if (summary) bio.append(node("p", { class: "character-summary" }, summary));
   bio.append(link("На страницу персонажа", articleURL(card.slug), "button"));
   const preview = node("article", { class: "character-preview" });
   if (portrait) {
@@ -334,11 +368,11 @@ async function characters() {
       list.replaceChildren(empty("Персонажи не найдены."));
       return;
     }
-    list.replaceChildren(...choices.map(([slug, title]) => {
+    list.replaceChildren(...choices.map(({ slug, title, image_url }) => {
       const button = node("button", { class: "character-choice", type: "button", "aria-pressed": String(slug === selected) });
-      if (Object.hasOwn(characterPortraits, slug)) {
-        button.append(node("img", { src: characterPortraits[slug], alt: "", loading: "lazy" }));
-      }
+      const portrait = publicImageURL.test(image_url) ? image_url
+        : Object.hasOwn(characterPortraits, slug) ? characterPortraits[slug] : "";
+      if (portrait) button.append(node("img", { src: portrait, alt: "", loading: "lazy" }));
       button.append(node("span", {}, title));
       button.addEventListener("click", () => choose(slug, true));
       return button;
@@ -349,7 +383,7 @@ async function characters() {
     const request = ++selectionVersion;
     selected = slug;
     for (const [index, button] of [...list.querySelectorAll("button")].entries()) {
-      button.setAttribute("aria-pressed", String(choices[index][0] === selected));
+      button.setAttribute("aria-pressed", String(choices[index].slug === selected));
     }
     if (updateURL) history.replaceState(null, "", urlFor("/characters", { character: slug }));
     detail.replaceChildren(loading());
@@ -363,10 +397,10 @@ async function characters() {
 
   async function searchCharacters(query, request) {
     try {
-      const matches = await articleOptions("character", query);
+      const matches = await listArticleCards("character", query);
       if (request !== searchVersion) return;
       choices = matches;
-      if (!choices.some(([slug]) => slug === selected)) selected = choices[0]?.[0];
+      if (!choices.some(({ slug }) => slug === selected)) selected = choices[0]?.slug;
       showChoices();
       if (selected) choose(selected);
       else {
@@ -393,26 +427,27 @@ function mediaFigure(item) {
     figure.append(node("img", { src: item.image_url, alt: item.caption || item.title || "Иллюстрация", loading: "lazy" }));
   } else if (item.kind === "youtube" && /^[A-Za-z0-9_-]{11}$/.test(item.youtube_video_id || "")) {
     const player = node("div", { class: "video-player" });
-    const poster = videoPosters[item.youtube_video_id];
-    if (poster) player.append(node("img", { class: "video-poster", src: poster, alt: "", loading: "lazy" }));
-    const play = node("button", { type: "button", class: "button secondary" }, "Смотреть видео");
-    play.addEventListener("click", () => {
-      const frame = node("iframe", {
-        src: `https://www.youtube-nocookie.com/embed/${item.youtube_video_id}?autoplay=1`,
-        title,
-        allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
-        allowfullscreen: "",
-      });
-      player.replaceChildren(frame);
-      frame.focus();
+    const videoID = item.youtube_video_id;
+    const thumbnails = `https://i.ytimg.com/vi/${videoID}`;
+    const poster = node("img", {
+      class: "video-poster", alt: "", loading: "lazy", referrerpolicy: "no-referrer",
     });
-    player.append(play);
+    poster.addEventListener("error", () => {
+      poster.addEventListener("error", () => poster.remove(), { once: true });
+      poster.src = `${thumbnails}/mqdefault.jpg`;
+    }, { once: true });
+    poster.src = videoPosters[videoID] || `${thumbnails}/maxresdefault.jpg`;
+    player.append(poster);
+    player.append(node("a", {
+      href: `https://www.youtube.com/watch?v=${videoID}`, class: "button secondary",
+      target: "_blank", rel: "noopener noreferrer",
+    }, "Смотреть на YouTube"));
     figure.append(player);
   }
   figure.append(node("figcaption", {},
     node("strong", {}, title),
     ...(item.caption && item.caption !== title ? [node("p", {}, item.caption)] : []),
-    sourceLink(item.source_url, item.kind === "youtube" ? "Открыть на YouTube" : "Источник")),
+    ...(item.kind === "image" ? [sourceLink(item.source_url, "Источник")] : [])),
   );
   return figure;
 }
@@ -430,33 +465,128 @@ function relatedSections(related) {
   return groups;
 }
 
+function regionContent(entry, header, page) {
+  const details = page.region_details || {};
+  if (publicImageURL.test(details.symbol_url)) {
+    header.prepend(node("img", { class: "article-symbol", src: details.symbol_url, alt: `Символ региона «${page.article.title}»` }));
+  }
+  const illustration = regionIllustration(page.article, page);
+  if (illustration) {
+    const identity = node("div", {}, ...header.children);
+    header.classList.add("region-heading-with-cover");
+    header.replaceChildren(identity, node("img", {
+      class: "region-heading-cover", src: illustration.src, alt: illustration.alt,
+    }));
+  }
+  const summary = details.summary ?? page.body;
+  if (summary) header.append(node("p", { class: "article-summary" }, summary));
+  const representatives = details.representatives || [];
+  const connections = details.connections || details.related_characters || [];
+  if (representatives.length || details.representative_names?.length) {
+    entry.append(articleSection("Представители", referenceGrid(representatives, details.representative_names || [])));
+  }
+  if (connections.length || details.connection_names?.length) {
+    entry.append(articleSection("Связи", referenceGrid(connections, details.connection_names || [])));
+  }
+  const biography = [["history", "История"], ["geography", "География"], ["culture", "Культура"]]
+    .filter(([key]) => details[key]).map(([key, title]) => node("section", { class: "article-chapter" },
+      node("h3", {}, title), node("div", { class: "article-body" }, details[key])));
+  if (biography.length) entry.append(articleSection("Биография региона", ...biography));
+  entry.append(articleSection("Хронология",
+    link("Открыть таймлайн", urlFor("/timeline", { region: page.article.slug }), "button secondary")));
+  if (!page.region_details) return page.related;
+  return page.related.filter(({ kind, incoming }) => {
+    if (kind === "character_region" || kind === "region_representative") return false;
+    return incoming || (kind !== "region_related_character" && kind !== "region_connection");
+  });
+}
+
+function eventContent(entry, page) {
+  const details = page.event_details;
+  if (details) {
+    const references = details.references || [];
+    for (const [cards, kind, title] of [
+      [details.regions, "event_region", "Регионы события"],
+      [details.locations || [], "event_location", "Места события"],
+    ]) {
+      const names = references.filter(item => item.kind === kind).map(item => item.name);
+      if (cards.length || names.length) entry.append(articleSection(title, referenceGrid(cards, names)));
+    }
+    const participants = details.participants.map(({ character, description }) => portraitCard(character, description));
+    for (const { name, description } of references.filter(item => item.kind === "event_participation")) {
+      participants.push(node("div", { class: "article-card" }, node("span", { class: "article-card-title" }, name),
+        ...(description ? [node("span", { class: "card-note" }, description)] : [])));
+    }
+    if (participants.length) entry.append(articleSection("Участники", node("div", { class: "article-grid" }, ...participants)));
+  }
+  if (page.body) entry.append(articleSection("Описание события", node("div", { class: "article-body" }, page.body)));
+  return details ? page.related.filter(({ kind }) => kind !== "event_region" && kind !== "event_participation" &&
+    (kind !== "event_location" || !details.locations)) : page.related;
+}
+
+function itemContent(entry, header, page) {
+  const details = page.item_details || {};
+  const facts = [["type", "Тип предмета"], ["origin", "Происхождение"]].filter(([key]) => details[key]);
+  if (facts.length) header.append(node("dl", { class: "article-facts" }, ...facts.map(([key, title]) =>
+    node("div", {}, node("dt", {}, title), node("dd", {}, details[key])))));
+  if (page.body) entry.append(articleSection("История", node("div", { class: "article-body" }, page.body)));
+}
+
 async function article(slug) {
   main.replaceChildren(loading());
   const page = await get(`/api/articles/${encodeURIComponent(slug)}`);
+  renderArticle(page);
+}
+
+function renderArticle(page, savedField = "") {
   const card = page.article;
-  markNavigation(({ character: "/characters", region: "/regions", location: "/regions", event: "/timeline" })[card.kind] || "/catalog");
+  const toolbar = node("div", { class: "article-edit-toolbar" });
+  if (savedField) toolbar.append(node("p", { class: "editorial-message", role: "status" }, "Изменения сохранены."));
+  import("./article-edit.js")
+    .then(({ mountArticleEdit }) => mountArticleEdit(toolbar, page, async (key) => {
+      try {
+        const updated = await get(`/api/articles/${encodeURIComponent(card.slug)}`);
+        renderArticle(updated, key);
+      } catch {
+        toolbar.append(node("p", { class: "editorial-message", role: "status" },
+          "Изменения сохранены. Обновите страницу, чтобы их увидеть."));
+      }
+    })).catch(() => {});
+  markNavigation(({ character: "/characters", region: "/regions", location: "/regions", event: "/timeline", item: "/items" })[card.kind] || "/catalog");
   setTitle(card.title);
   if (card.kind === "character") {
     const videos = page.media.filter(item => item.kind === "youtube").map(mediaFigure);
-    main.replaceChildren(characterPage(page, videos));
+    const entry = characterPage(page, videos);
+    const savedFacts = savedField.startsWith("profile.") &&
+      !["profile.biography", "profile.titles", "profile.summary", "profile.traits", "profile.abilities"].includes(savedField);
+    if (savedFacts || savedField === "character_regions" || savedField === "character_connections") {
+      entry.querySelector(".character-facts").open = true;
+    }
+    main.replaceChildren(toolbar, entry);
     return;
   }
-  const origin = card.kind === "region" || page.region ? link("Регионы", "/regions") : link("Каталог", "/catalog");
+  const [originLabel, originPath] = ({
+    region: ["Регионы", "/regions"], event: ["Таймлайн", "/timeline"], item: ["Предметы", "/items"],
+  })[card.kind] || (page.region ? ["Регионы", "/regions"] : ["Каталог", "/catalog"]);
+  const origin = link(originLabel, originPath);
   const crumbs = node("nav", { class: "breadcrumbs", "aria-label": "Путь к статье" }, origin);
   if (page.region) crumbs.append(link(page.region.title, articleURL(page.region.slug)));
   const header = node("header", { class: "page-heading article-heading" },
     node("p", { class: `type-label type-${card.kind}` }, kindNames[card.kind] || "Статья"),
     node("h1", {}, card.title));
   const entry = node("article", { class: "article-page" }, crumbs, header);
-  if (page.body) entry.append(node("div", { class: "article-body" }, page.body));
-  if (card.kind === "region") {
-    entry.append(link("Хронология региона", urlFor("/timeline", { region: card.slug }), "button secondary"));
+  let related = page.related;
+  switch (card.kind) {
+    case "region": related = regionContent(entry, header, page); break;
+    case "event": related = eventContent(entry, page); break;
+    case "item": itemContent(entry, header, page); break;
+    default:
+      if (page.body) entry.append(node("div", { class: "article-body" }, page.body));
   }
-  if (page.media.length) entry.append(node("section", { class: "article-section" },
-    node("h2", {}, "Медиа"), node("div", { class: "media-grid" }, ...page.media.map(mediaFigure))));
-  if (page.related.length) entry.append(node("section", { class: "article-section" },
-    node("h2", {}, "Связанные статьи"), ...relatedSections(page.related)));
-  main.replaceChildren(entry);
+  if (page.media.length) entry.append(articleSection(card.kind === "event" ? "Дополнительные медиа" : "Медиа",
+    node("div", { class: "media-grid" }, ...page.media.map(mediaFigure))));
+  if (related.length) entry.append(articleSection("Связанные статьи", ...relatedSections(related)));
+  main.replaceChildren(toolbar, entry);
 }
 
 async function render() {

@@ -187,6 +187,51 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	}
 	anonymous.json(http.MethodGet, imageURL, "", 200, nil)
 
+	const luxEditURL = "/api/editorial/published/lux"
+	editor.json(http.MethodGet, luxEditURL, "", 200, &editing)
+	editor.json(http.MethodPatch, luxEditURL, fmt.Sprintf(
+		`{"revision":%d,"field":"profile.age","value":"22 года"}`, editing.Revision), 200, &saved)
+	editor.json(http.MethodPatch, luxEditURL, fmt.Sprintf(
+		`{"revision":%d,"field":"profile.unknown","value":"invalid"}`, saved.Revision), 400, nil)
+	var lux struct {
+		Profile struct {
+			Age       string          `json:"age"`
+			Nicknames json.RawMessage `json:"nicknames"`
+		} `json:"profile"`
+		Related []json.RawMessage `json:"related"`
+	}
+	anonymous.json(http.MethodGet, "/api/articles/lux", "", 200, &lux)
+	if lux.Profile.Age != "22 года" || len(lux.Profile.Nicknames) == 0 || len(lux.Related) == 0 {
+		t.Fatalf("profile patch erased other content: %+v", lux)
+	}
+	stages := `[{"title":"Early years","body":"A stage without an event."},
+		{"title":"Escape","body":"A separate biographical account.","event_slug":"sylas-escape"}]`
+	editor.json(http.MethodPatch, luxEditURL, fmt.Sprintf(
+		`{"revision":%d,"field":"profile.biography","value":[{"title":"Wrong link","body":"Test","event_slug":"demacia"}]}`, saved.Revision), 400, nil)
+	editor.json(http.MethodPatch, luxEditURL, fmt.Sprintf(
+		`{"revision":%d,"field":"profile.biography","value":%s}`, saved.Revision, stages), 200, &saved)
+	var biography struct {
+		Profile struct {
+			Biography []struct {
+				Title     string `json:"title"`
+				Body      string `json:"body"`
+				EventSlug string `json:"event_slug"`
+			} `json:"biography"`
+		} `json:"profile"`
+	}
+	anonymous.json(http.MethodGet, "/api/articles/lux", "", 200, &biography)
+	list := biography.Profile.Biography
+	if len(list) != 2 || list[0].Title != "Early years" || list[0].EventSlug != "" ||
+		list[1].Body != "A separate biographical account." || list[1].EventSlug != "sylas-escape" {
+		t.Fatalf("biography stages = %+v", list)
+	}
+	editor.json(http.MethodPatch, luxEditURL, fmt.Sprintf(
+		`{"revision":%d,"field":"profile.biography","value":[]}`, saved.Revision), 200, &saved)
+	applySQL(t, pool, "character_demo.sql")
+	anonymous.json(http.MethodGet, "/api/articles/lux", "", 200, &biography)
+	if len(biography.Profile.Biography) != 0 {
+		t.Fatal("demo setup restored biography stages after removal")
+	}
 	moderator.json(http.MethodGet, articles, "", 200, &queue)
 	if len(queue.Items) != 0 {
 		t.Fatalf("published edit entered moderation: %+v", queue.Items)
@@ -253,7 +298,6 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 		t.Helper()
 		editor.json(http.MethodPatch, path, fmt.Sprintf(`{"revision":%d,"field":%q,"value":%s}`, revision, field, value), status, out)
 	}
-	const luxEditURL = "/api/editorial/published/lux"
 	editor.json(http.MethodGet, luxEditURL, "", 200, &editing)
 	patchField(luxEditURL, editing.Revision, "media", fmt.Sprintf(`[{"media_id":%d}]`, illustration.ID), 200, nil)
 	const regionEditURL = "/api/editorial/published/demacia"

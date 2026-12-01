@@ -1,5 +1,6 @@
 import { articleURL, empty, field, heading, kindNames, link, loading, node, requestJSON, select } from "./ui.js";
-import { profileEditor, profileReview } from "./character-profile.js";
+import { profileEditor, profileReview, protectedProfileImageURL } from "./character-profile.js";
+import { detailsEditor, detailsReview } from "./article-details.js";
 
 const articlesPath = "/api/editorial/articles";
 const pageSize = 25;
@@ -9,11 +10,17 @@ const relationships = {
     ["character_relationship", "Связь с персонажем", "character"],
   ],
   event: [
+    ["event_region", "Регион события", "region"],
     ["event_location", "Место события", "location"],
     ["event_participation", "Участник события", "character"],
   ],
 };
 const relationshipNames = Object.fromEntries(Object.values(relationships).flat().map(([kind, label]) => [kind, label]));
+Object.assign(relationshipNames, {
+  region_representative: "Представитель",
+  region_related_character: "Связь",
+  region_connection: "Связь",
+});
 
 function button(label, type = "button", secondary = false) {
   return node("button", { type, class: secondary ? "button secondary" : "button" }, label);
@@ -23,8 +30,8 @@ function input(name, attrs = {}, value = "") {
   return node("input", { name, ...attrs, value });
 }
 
-function textarea(name, rows, value, attrs = {}) {
-  const control = node("textarea", { name, rows, ...attrs });
+function textarea(name, rows, value) {
+  const control = node("textarea", { name, rows });
   control.value = value;
   return control;
 }
@@ -40,11 +47,19 @@ function message(element, value, isError = false) {
 
 function errorText(error) {
   switch (error.status) {
-    case 400: return "Проверьте введённые данные. Для возврата нужно замечание, а для публикации у события нужен текст и дата.";
+    case 400:
+      if (error.message === "biography event must be a published event article") {
+        return "Проверьте адрес события в биографии. Укажите slug опубликованного события или оставьте поле пустым.";
+      }
+      return "Проверьте заполненные поля и адрес статьи. Для новой статьи нужен уникальный адрес.";
     case 401: return "Проверьте логин и пароль. Если сеанс завершился, обновите страницу и войдите снова.";
     case 403: return "Действие недоступно для этой роли.";
     case 404: return "Запись недоступна. Обновите список и проверьте её статус.";
-    case 409: return "Адрес статьи уже занят или статья изменилась. Проверьте адрес либо откройте статью из обновлённого списка.";
+    case 409:
+      if (error.message === "draft type is used by other articles") {
+        return "На черновик ссылаются другие статьи, поэтому его тип изменить нельзя.";
+      }
+      return "Статья изменилась. Откройте её из обновлённого списка.";
     case 413: return "Файл слишком большой.";
     default: return "Не удалось выполнить запрос. Попробуйте ещё раз.";
   }
@@ -58,7 +73,9 @@ async function run(lock, status, action, invalidInput) {
     await action();
     if (status.textContent === "Выполняется…") message(status, "");
   } catch (error) {
-    message(status, error.status === 400 && invalidInput ? invalidInput : errorText(error), true);
+    const invalidImage = error.message === "unsupported or damaged image";
+    message(status, invalidImage ? "Файл повреждён или имеет неподдерживаемый формат. Выберите PNG, JPEG, GIF или WebP."
+      : error.status === 400 && invalidInput ? invalidInput : errorText(error), true);
   } finally {
     lock.removeAttribute("disabled");
   }
@@ -81,36 +98,46 @@ function reference(slug) {
   return requestJSON(`/api/editorial/references/${encodeURIComponent(slug)}`);
 }
 
-function displayLinks(items, remove) {
+function displayLinks(items, remove, onlyKind) {
   const list = node("ul", { class: "editorial-list" });
   items.forEach((item, index) => {
-    const row = node("li", {}, node("span", {},
-      `${relationshipNames[item.kind] || item.kind} · ${item.label || `статья №${item.target_id}`}`));
+    if (onlyKind && item.kind !== onlyKind) return;
+    const participant = item.kind === "event_participation";
+    const title = item.target_title || (!participant && item.label) || `Статья №${item.target_id}`;
+    const content = node("div", { class: "editorial-link-content" },
+      node("strong", {}, onlyKind ? title : `${relationshipNames[item.kind] || item.kind} · ${title}`));
+    if (participant && remove) {
+      const description = textarea(`participant-${item.target_id}`, 3, item.label || "");
+      description.oninput = () => { item.label = description.value.trim(); };
+      content.append(field(`Действия участника · ${title}`, description));
+    } else if (item.label && item.label !== title) {
+      content.append(node("p", { class: "card-note editorial-link-note" }, item.label));
+    }
+    const row = node("li", {}, content);
     if (remove) {
       const deleteLink = button("Удалить", "button", true);
-      deleteLink.setAttribute("aria-label", `Удалить связь ${item.label || item.target_id}`);
+      deleteLink.setAttribute("aria-label", `Удалить связь · ${title}`);
       deleteLink.onclick = () => remove(index);
       row.append(deleteLink);
     }
     list.append(row);
   });
-  return items.length ? list : empty("Связей пока нет.");
+  return list.childElementCount ? list : empty("Связей пока нет.");
 }
 
-function linkEditor(kind, items, getOptions) {
+export function characterLinkEditor(items, getOptions, onlyKind) {
   const list = node("div");
   const status = feedback();
   function draw() {
     list.replaceChildren(displayLinks(items, (index) => {
       items.splice(index, 1);
       draw();
-    }));
+    }, onlyKind));
   }
   draw();
-  const kinds = relationships[kind];
-  if (!kinds) return list;
+  const kinds = onlyKind ? relationships.character.filter(([value]) => value === onlyKind) : relationships.character;
   const type = select("link-kind", "", "Выберите связь", kinds.map(([value, label]) => [value, label]));
-  const target = select("link-target", "", "Выберите статью");
+  const target = select(onlyKind ? `link-target-${onlyKind}` : "link-target", "", "Выберите статью");
   const add = button("Добавить связь", "button", true);
   target.disabled = add.disabled = true;
   type.onchange = async () => {
@@ -134,21 +161,207 @@ function linkEditor(kind, items, getOptions) {
     }
   };
   target.onchange = () => { add.disabled = !target.value; };
+  if (onlyKind) {
+    type.value = onlyKind;
+    type.onchange();
+  }
   const controls = node("fieldset", { class: "editorial-stack", "data-draft-operation": "" },
-    node("div", { class: "editorial-fields" }, field("Тип связи", type), field("Связанная статья", target)),
+    node("div", { class: "editorial-fields" }, ...(onlyKind ? [] : [field("Тип связи", type)]), field("Связанная статья", target)),
     node("div", { class: "editorial-actions" }, add));
   add.onclick = () => run(controls, status, async () => {
     if (!target.value) return;
     const selectedType = type.value;
     const article = await reference(target.value);
-    if (items.some((item) => item.target_id === article.id && item.kind === selectedType)) {
+    const existing = items.find(item => item.target_id === article.id && item.kind === selectedType);
+    if (existing) {
       message(status, "Эта связь уже добавлена.");
       return;
     }
-    items.push({ target_id: article.id, kind: selectedType, label: article.title });
+    items.push({ target_id: article.id, target_title: article.title, kind: selectedType, label: article.title });
     draw();
+    target.value = "";
+    add.disabled = true;
   });
   return node("div", { class: "editorial-stack" }, list, controls, status);
+}
+
+export function optionalLinksEditor(article, items, getOptions, kind) {
+  const event = kind.startsWith("event_");
+  const participant = kind === "event_participation";
+  const representative = kind === "region_representative";
+  const group = event && relationships.event.find(([value]) => value === kind);
+  const property = representative ? "representative_names" : "connection_names";
+  const pending = event
+    ? (article.event_references || []).filter(entry => entry.kind === kind).map(entry => ({ ...entry }))
+    : (article.region_details?.[property] || []).map(name => ({ name }));
+  const belongs = item => item.kind === kind || (kind === "region_connection" && item.kind === "region_related_character");
+  const list = node("div", { class: "editorial-stack" });
+  const name = input(`${kind}-name`);
+  const addName = button("Добавить без статьи", "button", true);
+  const nameStatus = feedback();
+  const status = feedback();
+  const types = select(`${kind}-type`, group?.[2] || "character", "Выберите тип", Object.entries(kindNames));
+  const chooseType = !representative && !event;
+  const target = select(`${kind}-target`, "", "Выберите статью");
+  const slugInput = event ? input(`${kind}-slug`, { placeholder: "Slug статьи" }) : null;
+  const add = button("Добавить связь", "button", true);
+  const cancel = button("Отменить прикрепление", "button", true);
+  const mode = node("p", { class: "card-note", hidden: "" });
+  const controls = node("fieldset", { class: "editorial-stack", "data-draft-operation": "" }, mode,
+    node("div", { class: "editorial-fields" }, ...(chooseType ? [field("Тип связанной статьи", types)] : []),
+      field("Связанная статья", target), ...(event ? [field("Slug статьи (необязательно)", slugInput)] : [])),
+    node("div", { class: "editorial-actions" }, add, cancel), status);
+  let attaching = null;
+  let loadingOptions = 0;
+  function setAttaching(entry) {
+    attaching = entry;
+    mode.hidden = cancel.hidden = !entry;
+    mode.textContent = entry ? `Прикрепить статью к записи «${entry.name}»` : "";
+    add.textContent = entry ? "Прикрепить выбранную статью" : "Добавить связь";
+    target.value = "";
+    if (slugInput) slugInput.value = "";
+    add.disabled = true;
+    message(status, "");
+  }
+  function draw() {
+    const linked = items.filter(belongs);
+    const names = node("ul", { class: "editorial-list" });
+    for (const entry of pending) {
+      const attach = button("Прикрепить статью", "button", true);
+      attach.setAttribute("aria-label", `Прикрепить статью · ${entry.name}`);
+      attach.onclick = () => {
+        setAttaching(entry);
+        if (target.disabled && chooseType) types.focus();
+        else if (target.disabled && slugInput) slugInput.focus();
+        else if (!target.disabled) target.focus();
+      };
+      const remove = button("Удалить", "button", true);
+      remove.setAttribute("aria-label", `Удалить запись · ${entry.name}`);
+      remove.onclick = () => {
+        if (attaching === entry) setAttaching(null);
+        pending.splice(pending.indexOf(entry), 1);
+        draw();
+      };
+      const content = node("div", { class: "editorial-link-content" },
+        node("strong", {}, entry.name), node("span", { class: "card-note" }, "Без статьи"));
+      if (participant) {
+        const description = textarea(`${kind}-description-${pending.indexOf(entry)}`, 3, entry.description || "");
+        description.oninput = () => { entry.description = description.value.trim(); };
+        content.append(field(`Действия участника · ${entry.name}`, description));
+      }
+      names.append(node("li", {}, content,
+        node("div", { class: "editorial-actions" }, attach, remove)));
+    }
+    list.replaceChildren();
+    if (pending.length) list.append(names);
+    if (linked.length) list.append(displayLinks(linked, index => {
+      items.splice(items.indexOf(linked[index]), 1);
+      draw();
+    }));
+    if (!pending.length && !linked.length) list.append(empty(representative ? "Представителей пока нет." : "Связей пока нет."));
+  }
+  async function loadOptions() {
+    const request = ++loadingOptions;
+    target.replaceChildren(new Option("Выберите статью", ""));
+    target.disabled = true;
+    updateAdd();
+    if (!types.value) return;
+    message(status, "Загрузка статей…");
+    try {
+      const options = (await getOptions(types.value)).filter(([slug]) => slug !== article.slug);
+      if (request !== loadingOptions) return;
+      options.forEach(([slug, title]) => target.add(new Option(title, slug)));
+      target.disabled = !options.length;
+      message(status, options.length ? "" : "Пока нет опубликованных статей этого типа.");
+    } catch (error) {
+      if (request === loadingOptions) message(status, errorText(error), true);
+    }
+  }
+  function updateAdd() {
+    add.disabled = !target.value && !slugInput?.value.trim();
+  }
+  types.onchange = loadOptions;
+  target.onchange = () => {
+    if (slugInput) slugInput.value = "";
+    updateAdd();
+  };
+  if (slugInput) slugInput.oninput = () => {
+    target.value = "";
+    updateAdd();
+  };
+  if (slugInput) slugInput.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      add.click();
+    }
+  };
+  cancel.onclick = () => setAttaching(null);
+  add.onclick = () => run(controls, status, async () => {
+    const entry = attaching;
+    const slug = slugInput?.value.trim();
+    if (slug) {
+      try {
+        await requestJSON(`/api/articles/${encodeURIComponent(slug)}`);
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        message(status, "Статья с таким slug ещё не опубликована. Запись можно добавить без статьи.", true);
+        return;
+      }
+    }
+    const article = await reference(slug || target.value);
+    if (attaching !== entry) return;
+    if (event && article.kind !== group[2]) {
+      message(status, `Выберите статью типа «${kindNames[group[2]]}».`, true);
+      return;
+    }
+    if (items.some(item => item.target_id === article.id && (!event || item.kind === kind))) {
+      message(status, "Эта статья уже добавлена.", true);
+      return;
+    }
+    const label = participant ? (entry?.description || "") : (entry?.name || (event && name.value.trim()) || article.title);
+    items.push({ target_id: article.id, target_title: article.title, kind, label });
+    if (entry) pending.splice(pending.indexOf(entry), 1);
+    else if (event) name.value = "";
+    setAttaching(null);
+    draw();
+    if (participant) list.querySelector(`textarea[name="participant-${article.id}"]`)?.focus();
+  });
+  addName.onclick = () => {
+    const value = name.value.trim();
+    if (!value) {
+      message(nameStatus, "Введите имя или название.", true);
+      name.focus();
+      return;
+    }
+    if (pending.some(entry => entry.name.toLowerCase() === value.toLowerCase())) {
+      message(nameStatus, "Такая запись уже добавлена.", true);
+      return;
+    }
+    pending.push(event ? { kind, name: value } : { name: value });
+    name.value = "";
+    message(nameStatus, "");
+    draw();
+    if (participant) list.querySelector(`textarea[name="${kind}-description-${pending.length - 1}"]`)?.focus();
+  };
+  name.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      addName.click();
+    }
+  };
+  setAttaching(null);
+  draw();
+  loadOptions();
+  const nameLabel = ({
+    event_region: "Название региона", event_location: "Название места", event_participation: "Имя или название участника",
+  })[kind] || (representative ? "Имя представителя" : "Название связи");
+  const nameControls = node("div", { class: "editorial-stack" }, field(nameLabel, name),
+    node("div", { class: "editorial-actions" }, addName), nameStatus);
+  return {
+    element: node("div", { class: "editorial-stack" }, list, ...(event ? [nameControls, controls] : [controls, nameControls])),
+    names: () => pending.map(entry => entry.name),
+    references: () => pending,
+  };
 }
 
 async function attachments(article) {
@@ -184,19 +397,23 @@ function attachmentCards(items, remove) {
   }));
 }
 
-function mediaEditor(items) {
-  const type = select("media-type", "youtube", "Выберите тип", [["youtube", "Видео YouTube"], ["image", "Иллюстрация"]]);
+function mediaEditor(items, initialKind = "youtube") {
+  let kind = initialKind;
+  const entries = new Map();
+  const imageChoice = button("Иллюстрация", "button", true);
+  const videoChoice = button("Видео YouTube", "button", true);
   const title = input("media-title");
   const url = input("media-url", { inputmode: "url", placeholder: "https://…" });
-  const file = input("media-file", { type: "file", accept: "image/png,image/jpeg,image/gif" });
+  const file = input("media-file", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp" });
   const caption = input("media-caption");
   const list = node("div");
   const status = feedback();
   const urlField = field("Ссылка на YouTube", url);
-  const fileField = field("Файл изображения (PNG, JPEG или GIF)", file);
+  const fileField = field("Файл изображения (PNG, JPEG, GIF или WebP)", file);
   const add = button("Добавить вложение", "button", true);
   const upload = node("fieldset", { class: "editorial-stack", "data-draft-operation": "" },
-    node("div", { class: "editorial-fields" }, field("Вид вложения", type), field("Название вложения", title),
+    node("div", { class: "editorial-actions", role: "group", "aria-label": "Вид вложения" }, imageChoice, videoChoice),
+    node("div", { class: "editorial-fields" }, field("Название вложения", title),
       urlField, fileField, field("Подпись к вложению", caption)), node("div", { class: "editorial-actions" }, add));
   function draw() {
     list.replaceChildren(attachmentCards(items, (index) => {
@@ -204,20 +421,32 @@ function mediaEditor(items) {
       draw();
     }));
   }
-  function updateType() {
-    const image = type.value === "image";
+  function updateType(next) {
+    if (kind !== next) {
+      entries.set(kind, [title.value, url.value, caption.value]);
+      [title.value, url.value, caption.value] = entries.get(next) || ["", "", ""];
+      message(status, "");
+    }
+    kind = next;
+    const image = kind === "image";
     fileField.hidden = !image;
-    urlField.querySelector("label").textContent = image ? "Ссылка на источник изображения" : "Ссылка на YouTube";
-    add.disabled = !type.value;
+    urlField.querySelector("label").textContent = image ? "Источник изображения (необязательно)" : "Ссылка на YouTube";
+    title.placeholder = image ? "По умолчанию — имя файла" : "";
+    imageChoice.setAttribute("aria-pressed", String(image));
+    videoChoice.setAttribute("aria-pressed", String(!image));
+    add.textContent = image ? "Загрузить иллюстрацию" : "Добавить видео";
   }
-  type.onchange = updateType;
-  updateType();
+  imageChoice.onclick = () => updateType("image");
+  videoChoice.onclick = () => updateType("youtube");
+  updateType(kind);
   draw();
 
   add.onclick = () => {
-    const image = type.value === "image";
-    if (!title.value.trim() || !/^https?:\/\//i.test(url.value.trim()) || (image && !file.files.length)) {
-      message(status, image ? "Укажите название, ссылку на источник и выберите изображение." : "Укажите название и ссылку на видео.", true);
+    const image = kind === "image";
+    const source = url.value.trim();
+    const validURL = /^https?:\/\//i.test(source);
+    if (image ? (!file.files.length || (source && !validURL)) : (!title.value.trim() || !validURL)) {
+      message(status, image ? "Выберите файл. Если указан источник, он должен начинаться с https:// или http://." : "Укажите название и ссылку на видео.", true);
       return;
     }
     if (image && file.files[0].size > 10 * 1024 * 1024) {
@@ -229,31 +458,43 @@ function mediaEditor(items) {
       if (image) {
         payload = new FormData();
         payload.set("file", file.files[0]);
-        payload.set("title", title.value.trim());
-        payload.set("source_url", url.value.trim());
+        payload.set("title", title.value.trim() || file.files[0].name);
+        payload.set("source_url", source);
       }
       const asset = await requestJSON(`/api/editorial/media/${image ? "images" : "youtube"}`, { method: "POST", body: payload });
       items.push({ media_id: asset.id, caption: caption.value.trim(), asset });
-      title.value = url.value = file.value = caption.value = "";
+      title.value = url.value = caption.value = "";
+      if (image) file.value = "";
       draw();
-      message(status, "Вложение добавлено. Сохраните черновик, чтобы прикрепить его к статье.");
+      message(status, "Вложение добавлено. Сохраните изменения, чтобы прикрепить его к статье.");
     }, image ? "Проверьте формат изображения и ссылку на источник." : "Проверьте ссылку на YouTube.");
   };
   return node("div", { class: "editorial-stack" }, list, upload, status);
 }
+
+export function linkPayload(items) {
+  return items.map(({ target_id, kind, label }) => ({ target_id, kind, label }));
+}
+
+export { attachments, button, input, mediaEditor, publishedOptions, reference, textarea };
 
 async function editorForm(article, getOptions, onChange) {
   const media = await attachments(article);
   let state = article;
   let articleKind = article.kind || "event";
   const connections = new Map([[articleKind, [...(article.links || [])]]]);
+  const details = new Map();
+  let regionRepresentatives, regionConnections;
+  const eventGroups = new Map();
   let profileFields;
   const status = feedback();
   const type = select("draft-type", articleKind, "Выберите тип", Object.entries(kindNames));
   type.options[0].disabled = true;
   const title = input("title", { required: "" }, article.title);
+  const titleField = field("Заголовок", title);
   const slug = input("slug", { required: "", placeholder: "demo-event" }, article.slug);
   const body = textarea("body", 8, article.body || "");
+  const bodyField = field("Текст статьи", body);
   const time = input("time-label", {}, article.event?.time_label);
   const order = input("time-order", { type: "number", min: "-2147483648", max: "2147483647" }, article.event?.order ?? "");
   const x = input("marker-x", { type: "number", min: "0", max: "1", step: "any" }, article.marker?.x ?? "");
@@ -264,11 +505,25 @@ async function editorForm(article, getOptions, onChange) {
   const regionStatus = feedback();
   let regionsLoaded = false;
   const extras = node("div", { class: "editorial-stack" });
+  const detailsSlot = node("div", { class: "editorial-stack", hidden: "" });
   async function drawExtras() {
     articleKind = type.value;
+    titleField.querySelector("label").textContent = ["region", "event", "item"].includes(articleKind) ? "Название" : "Заголовок";
+    bodyField.querySelector("label").textContent = ({
+      character: "Краткое описание", event: "Описание события", item: "История предмета",
+    })[articleKind] || "Текст статьи";
+    body.rows = articleKind === "character" ? 4 : 8;
+    bodyField.hidden = articleKind === "region";
+    detailsSlot.hidden = articleKind !== "region" && articleKind !== "item";
+    if (detailsSlot.hidden) {
+      detailsSlot.replaceChildren();
+    } else {
+      if (!details.has(articleKind)) details.set(articleKind, detailsEditor(article, articleKind));
+      detailsSlot.replaceChildren(details.get(articleKind).element);
+    }
     extras.replaceChildren();
     if (articleKind === "character") {
-      profileFields ??= profileEditor(article.profile);
+      profileFields ??= profileEditor(article.profile, protectedProfileImageURL(article.id));
       extras.append(section("Профиль персонажа", profileFields.element));
     }
     if (articleKind === "event") extras.append(section("Хронология", node("div", { class: "editorial-fields" },
@@ -277,9 +532,25 @@ async function editorForm(article, getOptions, onChange) {
     if (articleKind === "region" || articleKind === "location") extras.append(section("Метка на карте",
       node("p", { class: "card-note" }, "Координаты от 0 до 1. Оставьте оба поля пустыми, если метка не нужна."),
       node("div", { class: "editorial-fields" }, field("Координата X", x), field("Координата Y", y))));
+    if (articleKind === "region") {
+      if (!connections.has(articleKind)) connections.set(articleKind, []);
+      const links = connections.get(articleKind);
+      regionRepresentatives ??= optionalLinksEditor(article, links, getOptions, "region_representative");
+      regionConnections ??= optionalLinksEditor(article, links, getOptions, "region_connection");
+      extras.append(section("Представители", regionRepresentatives.element), section("Связи", regionConnections.element));
+    }
     if (relationships[articleKind]) {
       if (!connections.has(articleKind)) connections.set(articleKind, []);
-      extras.append(section("Связи", linkEditor(articleKind, connections.get(articleKind), getOptions)));
+      const links = connections.get(articleKind);
+      if (articleKind === "character") {
+        extras.append(section("Связи", characterLinkEditor(links, getOptions)));
+      } else {
+        const titles = ["Регионы события", "Места события", "Участники"];
+        relationships[articleKind].forEach(([kind], index) => {
+          if (!eventGroups.has(kind)) eventGroups.set(kind, optionalLinksEditor(article, links, getOptions, kind));
+          extras.append(section(titles[index], eventGroups.get(kind).element));
+        });
+      }
     }
     if (articleKind === "location" && !regionsLoaded) {
       message(regionStatus, "Загрузка регионов…");
@@ -302,7 +573,7 @@ async function editorForm(article, getOptions, onChange) {
     node("strong", {}, "Замечание модератора"), node("br"), article.review_note) : "";
   const controls = node("fieldset", { class: "editorial-stack" },
     node("div", { class: "editorial-fields" }, field("Тип статьи", type), field("Адрес статьи (slug)", slug)),
-    field("Заголовок", title), field("Текст статьи", body), extras, section("Медиа", mediaEditor(media)),
+    titleField, detailsSlot, bodyField, extras, section("Медиа", mediaEditor(media, "image")),
     node("div", { class: "editorial-actions" }, save, submit));
   const form = node("form", { class: "editorial-stack" }, controls, status);
   form.onsubmit = (event) => {
@@ -316,8 +587,10 @@ async function editorForm(article, getOptions, onChange) {
       return;
     }
     const sending = event.submitter === submit;
-    if (sending && (!body.value.trim() || (articleKind === "event" && !time.value.trim()))) {
-      message(status, "Перед отправкой заполните текст статьи и дату события, если оно выбрано.", true);
+    const detailsValue = details.get(articleKind)?.value();
+    if (sending && !(articleKind === "region" ? detailsValue.summary : body.value.trim())) {
+      message(status, articleKind === "region" ? "Перед отправкой заполните краткое описание региона."
+        : "Перед отправкой заполните текст статьи.", true);
       return;
     }
     const hasMarker = (articleKind === "region" || articleKind === "location") && (x.value || y.value);
@@ -330,12 +603,18 @@ async function editorForm(article, getOptions, onChange) {
         ? (region.value === savedRegion ? article.region_id : (await reference(region.value.slice("slug:".length))).id) : null;
       const payload = {
         kind: articleKind, title: title.value.trim(), slug: slug.value.trim(), body: body.value,
-        region_id: regionID, links: connections.get(articleKind) || [],
+        region_id: regionID, links: linkPayload(connections.get(articleKind) || []),
         media: media.map(({ media_id, caption }, position) => ({ media_id, caption, position })),
-        event: articleKind === "event" ? { time_label: time.value.trim(), order: order.value ? Number(order.value) : null } : null,
+        event: articleKind === "event" && (time.value.trim() || order.value)
+          ? { time_label: time.value.trim(), order: order.value ? Number(order.value) : null } : null,
         marker: hasMarker ? { x: Number(x.value), y: Number(y.value) } : null,
       };
       if (articleKind === "character") payload.profile = profileFields.value();
+      if (articleKind === "region") payload.region_details = {
+        ...detailsValue, representative_names: regionRepresentatives.names(), connection_names: regionConnections.names(),
+      };
+      if (articleKind === "event") payload.event_references = [...eventGroups.values()].flatMap(group => group.references());
+      if (articleKind === "item") payload.item_details = detailsValue;
       if (state.id) payload.revision = state.revision;
       state = await requestJSON(state.id ? `${articlesPath}/${state.id}` : articlesPath,
         { method: state.id ? "PUT" : "POST", body: payload });
@@ -379,11 +658,17 @@ async function reviewForm(article, onChange) {
     article.event?.order != null ? `Порядок: ${article.event.order}` : "",
     article.region_id ? `Регион №${article.region_id}` : "",
     article.marker ? `Метка: ${article.marker.x}, ${article.marker.y}` : ""].filter(Boolean).join(" · ");
-  const profile = article.profile ? profileReview(article.profile) : [];
+  const profile = article.profile ? profileReview(article.profile, protectedProfileImageURL(article.id)) : [];
+  const details = article.kind === "region" || article.kind === "item" ? detailsReview(article) : [];
+  const showBody = article.kind !== "region" || article.region_details?.summary == null;
   return node("div", { class: "editorial-stack" }, title, node("p", { class: "card-note" }, meta),
-    node("div", { class: "editorial-body" }, article.body || "Текст статьи отсутствует."),
+    ...(details.length ? [section(article.kind === "region" ? "Сведения о регионе" : "Сведения о предмете", ...details)] : []),
+    ...(showBody ? [node("div", { class: "editorial-body" }, article.body || "Текст статьи отсутствует.")] : []),
     ...(profile.length ? [section("Профиль персонажа", ...profile)] : []),
-    section("Связи", displayLinks(article.links)),
+    section("Связи", displayLinks(article.links), ...((article.event_references || []).map(({ kind, name, description }) =>
+      node("div", { class: "editorial-link-content" },
+        node("strong", {}, `${relationshipNames[kind]} · ${name}`),
+        ...(description ? [node("p", { class: "card-note editorial-link-note" }, description)] : []))))),
     section("Медиа", attachmentCards(media)), section("Решение модератора", form));
 }
 
@@ -459,7 +744,7 @@ function workspace(account, onLogout) {
 
   function onChange(text, article, publishedSlug) {
     if (article) {
-      openArticle(article.id, text, article);
+      openArticle(article.id, text);
     } else {
       selected = null;
       detail.replaceChildren(empty(editor ? "Выберите следующий черновик или создайте новый." : "Выберите следующую статью для проверки."));
@@ -471,7 +756,7 @@ function workspace(account, onLogout) {
     loadQueue();
   }
 
-  async function openArticle(id, text = "", saved = null) {
+  async function openArticle(id, text = "") {
     const version = ++opened;
     selected = id;
     for (const choice of queue.querySelectorAll("[data-id]")) {
@@ -480,7 +765,7 @@ function workspace(account, onLogout) {
     message(status, text);
     detail.replaceChildren(loading());
     try {
-      const article = saved || (id ? await requestJSON(`${articlesPath}/${id}`) : {});
+      const article = id ? await requestJSON(`${articlesPath}/${id}`) : {};
       const changed = (...result) => {
         if (version === opened) onChange(...result);
         else loadQueue();

@@ -3,6 +3,7 @@ export const kindNames = {
   location: "Локация",
   character: "Персонаж",
   event: "Событие",
+  item: "Предмет",
 };
 
 export function node(tag, attrs = {}, ...children) {

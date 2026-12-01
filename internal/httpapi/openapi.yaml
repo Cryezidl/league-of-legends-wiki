@@ -115,6 +115,7 @@ paths:
             image/png: {}
             image/jpeg: {}
             image/gif: {}
+            image/webp: {}
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -270,12 +271,15 @@ paths:
                 revision: { type: integer, format: int64, minimum: 1 }
                 field:
                   type: string
-                  description: title, body, region_id, event, event_links, marker, links, media, region_details, region_links, item_details.
+                  description: title, body, region_id, event, event_links, marker, links, media, region_details, region_links, item_details, profile.<имя поля из CharacterProfile> или группа полей персонажа.
                 value:
                   description: >-
                     Новое значение целиком. Для region_links передайте links, representative_names и connection_names.
                     Для event_links передайте links и event_references.
-            example: { revision: 1, field: title, value: 'Новое название' }
+                    Для character_regions передайте regions и links с привязками к регионам.
+                    Для character_connections передайте connections и links со связями между персонажами.
+                    Для character_media передайте media и resources.
+            example: { revision: 1, field: 'profile.age', value: '21 год' }
       responses:
         '200': { $ref: '#/components/responses/ManagedArticle' }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -376,6 +380,7 @@ paths:
             image/png: {}
             image/jpeg: {}
             image/gif: {}
+            image/webp: {}
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -403,7 +408,7 @@ paths:
   /api/editorial/media/images:
     post:
       operationId: uploadImage
-      summary: Загрузить PNG, JPEG или GIF размером до 10 МиБ
+      summary: Загрузить PNG, JPEG, GIF или WebP размером до 10 МиБ
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true

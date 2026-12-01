@@ -12,14 +12,16 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+
+	_ "golang.org/x/image/webp"
 )
 
 const MaxImageBytes = 10 << 20
 
 var (
 	ErrImageTooLarge = errors.New("image exceeds the 10 MiB limit")
-	ErrInvalidImage  = errors.New("image must be a PNG, JPEG, or GIF")
-	imageKey         = regexp.MustCompile(`^[A-Z2-7]+\.(png|jpg|gif)$`)
+	ErrInvalidImage  = errors.New("image must be a PNG, JPEG, GIF, or WebP")
+	imageKey         = regexp.MustCompile(`^[A-Z2-7]+\.(png|jpg|gif|webp)$`)
 )
 
 type Images struct {
@@ -70,7 +72,7 @@ func (s *Images) Save(reader io.Reader) (string, error) {
 	switch format {
 	case "jpeg":
 		extension = ".jpg"
-	case "png", "gif":
+	case "png", "gif", "webp":
 		extension = "." + format
 	default:
 		return "", ErrInvalidImage
