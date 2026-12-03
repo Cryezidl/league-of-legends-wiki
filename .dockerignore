@@ -5,3 +5,6 @@
 !cmd/**
 !internal/
 !internal/**
+!db/
+!db/demo-media/
+!db/demo-media/**

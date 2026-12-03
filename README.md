@@ -21,8 +21,11 @@ docker compose ps -a
 | Кабинет редакции | [/editorial](http://127.0.0.1:8080/editorial) |
 | Контракт OpenAPI | [/openapi.yaml](http://127.0.0.1:8080/openapi.yaml) |
 | Проверка поиска | [/api/articles?q=lux&limit=1](http://127.0.0.1:8080/api/articles?q=lux&limit=1) |
+| Готовая 3D-модель | [Карточка Люкс](http://127.0.0.1:8080/articles/lux), кнопка «3D-модель» |
 
 Запрос поиска должен вернуть в `items` карточку со `slug: lux`. Каталог, карта и хронология доступны без входа.
+
+При запуске с новыми томами доступны 12 регионов и 29 событий хронологии. Стартовый каталог хранится в `db/catalog_demo.sql`, а его иллюстрации и GLB-модель Люкс — в `db/demo-media`. Повторный запуск с теми же томами сохраняет публикации и редакционные правки.
 
 Для локального запуска доступны две учебные учётные записи.
 
@@ -72,23 +75,17 @@ go test ./...
    $env:DATABASE_URL = 'postgres://postgres@127.0.0.1:5432/runeterra_wiki?sslmode=disable'
    ```
 
-2. Создайте пустую базу. Загрузите начальную схему и данные в том же порядке, что при запуске через Compose.
+2. Создайте пустую базу, выполните тот же SQL-скрипт, что при запуске через Compose, и скопируйте демонстрационные медиа.
 
    ```powershell
    createdb -h 127.0.0.1 -U postgres -E UTF8 -T template0 runeterra_wiki
    if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать базу' }
 
-   psql -h 127.0.0.1 -U postgres -d runeterra_wiki -v ON_ERROR_STOP=1 -1 `
-     -f db/migrations/0001_init.sql `
-     -f db/migrations/0002_article_media_lookup.sql `
-     -f db/migrations/0003_auth.sql `
-     -f db/demo.sql `
-     -f db/migrations/0004_character_profile.sql `
-     -f db/migrations/0005_character_profile_cleanup.sql `
-     -f db/migrations/0006_wiki_article_details.sql `
-     -f db/migrations/0007_model_media.sql `
-     -f db/character_demo.sql
+   psql -h 127.0.0.1 -U postgres -d runeterra_wiki -f db/init.sql
    if ($LASTEXITCODE -ne 0) { throw 'Не удалось подготовить базу' }
+
+   New-Item -ItemType Directory -Force data/media | Out-Null
+   Copy-Item db/demo-media/* -Destination data/media
    ```
 
 3. Задайте пароли для локальных аккаунтов `editor` и `moderator` и запустите сервер.

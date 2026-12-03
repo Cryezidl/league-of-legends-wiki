@@ -13,10 +13,8 @@ services:
       start_period: 10s
     volumes:
       - postgres_data:/var/lib/postgresql
-      - ./db/migrations/0001_init.sql:/docker-entrypoint-initdb.d/0001_init.sql:ro
-      - ./db/migrations/0002_article_media_lookup.sql:/docker-entrypoint-initdb.d/0002_article_media_lookup.sql:ro
-      - ./db/migrations/0003_auth.sql:/docker-entrypoint-initdb.d/0003_auth.sql:ro
-      - ./db/demo.sql:/docker-entrypoint-initdb.d/9999_demo.sql:ro
+      - ./db:/wiki-db:ro
+      - ./db/docker-init.sql:/docker-entrypoint-initdb.d/0001_init.sql:ro
 
   profile-migration:
     image: postgres:18
