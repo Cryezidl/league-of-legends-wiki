@@ -18,6 +18,7 @@ type editorialHandler struct {
 
 type editorialImages interface {
 	usecase.ImageFiles
+	usecase.ModelFiles
 	ImageReader
 }
 
@@ -49,7 +50,8 @@ func RegisterEditorial(mux *http.ServeMux, service usecase.Editorial, auth useca
 	write("POST "+editorialArticles+"/{id}/submit", usecase.RoleEditor, h.revisionAction(service.Submit))
 	write("POST "+editorialArticles+"/{id}/return", usecase.RoleModerator, h.returnDraft)
 	write("POST "+editorialArticles+"/{id}/publish", usecase.RoleModerator, h.revisionAction(service.Publish))
-	write("POST /api/editorial/media/images", usecase.RoleEditor, h.uploadImage)
+	write("POST /api/editorial/media/images", usecase.RoleEditor, h.uploadFile(domain.MediaImage))
+	write("POST /api/editorial/media/models", usecase.RoleEditor, h.uploadFile(domain.MediaModel))
 	write("POST /api/editorial/media/youtube", usecase.RoleEditor, h.addYouTube)
 }
 

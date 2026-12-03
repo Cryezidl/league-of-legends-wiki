@@ -1,5 +1,6 @@
 import { articleURL, empty, link, node, requestJSON, sourceLink } from "./ui.js";
 import { abilityList, characterFactGroups, factValue, profileImage, readingSections } from "./character-profile.js";
+import { modelPreview } from "./model-preview.js";
 
 export const characterPortraits = {
   ashe: "/assets/ashe.webp",
@@ -178,6 +179,9 @@ export function characterPage(page, videos) {
   if (region) identity.prepend(link(region.title, articleURL(region.slug), "text-link"));
   if (data.titles?.trim()) identity.append(node("p", { class: "character-epithet" }, data.titles));
   if (excerpt) identity.append(node("p", {}, excerpt));
+  const models = page.media.filter(item => item.kind === "model" && publicImageURL.test(item.model_url));
+  if (models.length) identity.append(node("div", { class: "model-actions" }, ...models.map(model =>
+    modelPreview(model.model_url, model.title || article.title, models.length === 1 ? "3D-модель" : model.title || "3D-модель"))));
   const hero = node("header", { class: "character-hero" }, identity);
   let dialog;
   if (images.length) {

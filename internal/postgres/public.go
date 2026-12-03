@@ -221,12 +221,12 @@ func (s *Store) PublishedMapPoints(ctx context.Context, regionSlug string) ([]us
 	return points, nil
 }
 
-func (s *Store) PublishedImageKey(ctx context.Context, id domain.MediaID) (string, error) {
+func (s *Store) PublishedFileKey(ctx context.Context, id domain.MediaID) (string, error) {
 	const query = `
 		SELECT m.storage_key FROM media m
-		WHERE m.id = $1 AND m.kind = 'image' AND (
+		WHERE m.id = $1 AND m.kind IN ('image', 'model') AND (
 			EXISTS (SELECT 1 FROM article_media am JOIN published_articles a ON a.id = am.article_id WHERE am.media_id = m.id)
-			OR EXISTS (SELECT 1 FROM articles a WHERE a.status = 'published' AND (` + articleImageReference + `))
+			OR (m.kind = 'image' AND EXISTS (SELECT 1 FROM articles a WHERE a.status = 'published' AND (` + articleImageReference + `)))
 		)`
 	var key string
 	err := s.pool.QueryRow(ctx, query, id).Scan(&key)
@@ -234,7 +234,7 @@ func (s *Store) PublishedImageKey(ctx context.Context, id domain.MediaID) (strin
 		return "", usecase.ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("get published image %d: %w", id, err)
+		return "", fmt.Errorf("get published media file %d: %w", id, err)
 	}
 	return key, nil
 }

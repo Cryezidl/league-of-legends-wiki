@@ -1,6 +1,7 @@
 import { articleURL, empty, field, heading, kindNames, link, loading, node, requestJSON, select } from "./ui.js";
 import { profileEditor, profileReview, protectedProfileImageURL } from "./character-profile.js";
 import { detailsEditor, detailsReview } from "./article-details.js";
+import { modelPreview } from "./model-preview.js";
 
 const articlesPath = "/api/editorial/articles";
 const pageSize = 25;
@@ -379,9 +380,10 @@ function attachmentCards(items, remove) {
     const preview = node("div", { class: "editorial-attachment" }, node("strong", {}, title));
     if (!asset) preview.append(node("span", { class: "card-note" }, "Предпросмотр недоступен."));
     if (asset?.image_url) preview.append(node("img", { src: asset.image_url, alt: item.caption || title, loading: "lazy" }));
+    if (asset?.model_url) preview.append(modelPreview(asset.model_url, title));
     if (item.caption) preview.append(node("span", {}, item.caption));
     if (asset?.source_url && /^https?:\/\//i.test(asset.source_url)) {
-      const source = link(asset.kind === "youtube" ? "Смотреть на YouTube" : "Источник иллюстрации", asset.source_url, "text-link");
+      const source = link(asset.kind === "youtube" ? "Смотреть на YouTube" : "Источник", asset.source_url, "text-link");
       source.target = "_blank";
       source.rel = "noopener noreferrer";
       preview.append(source);
@@ -400,19 +402,32 @@ function attachmentCards(items, remove) {
 function mediaEditor(items, initialKind = "youtube") {
   let kind = initialKind;
   const entries = new Map();
+  const fileTypes = {
+    image: {
+      path: "images", accept: "image/png,image/jpeg,image/gif,image/webp", maxMiB: 10,
+      label: "Файл изображения (PNG, JPEG, GIF или WebP)", action: "Загрузить иллюстрацию",
+      error: "Проверьте формат изображения и ссылку на источник.",
+    },
+    model: {
+      path: "models", accept: ".glb,model/gltf-binary", maxMiB: 25,
+      label: "Файл GLB со встроенными текстурами", action: "Загрузить 3D-модель",
+      error: "Выберите корректный GLB 2.0 со встроенными текстурами и проверьте ссылку на источник.",
+    },
+  };
   const imageChoice = button("Иллюстрация", "button", true);
   const videoChoice = button("Видео YouTube", "button", true);
+  const modelChoice = button("3D-модель", "button", true);
   const title = input("media-title");
   const url = input("media-url", { inputmode: "url", placeholder: "https://…" });
-  const file = input("media-file", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp" });
+  const file = input("media-file", { type: "file" });
   const caption = input("media-caption");
   const list = node("div");
   const status = feedback();
   const urlField = field("Ссылка на YouTube", url);
-  const fileField = field("Файл изображения (PNG, JPEG, GIF или WebP)", file);
+  const fileField = field("Файл", file);
   const add = button("Добавить вложение", "button", true);
   const upload = node("fieldset", { class: "editorial-stack", "data-draft-operation": "" },
-    node("div", { class: "editorial-actions", role: "group", "aria-label": "Вид вложения" }, imageChoice, videoChoice),
+    node("div", { class: "editorial-actions", role: "group", "aria-label": "Вид вложения" }, imageChoice, videoChoice, modelChoice),
     node("div", { class: "editorial-fields" }, field("Название вложения", title),
       urlField, fileField, field("Подпись к вложению", caption)), node("div", { class: "editorial-actions" }, add));
   function draw() {
@@ -425,49 +440,54 @@ function mediaEditor(items, initialKind = "youtube") {
     if (kind !== next) {
       entries.set(kind, [title.value, url.value, caption.value]);
       [title.value, url.value, caption.value] = entries.get(next) || ["", "", ""];
+      file.value = "";
       message(status, "");
     }
     kind = next;
-    const image = kind === "image";
-    fileField.hidden = !image;
-    urlField.querySelector("label").textContent = image ? "Источник изображения (необязательно)" : "Ссылка на YouTube";
-    title.placeholder = image ? "По умолчанию — имя файла" : "";
-    imageChoice.setAttribute("aria-pressed", String(image));
-    videoChoice.setAttribute("aria-pressed", String(!image));
-    add.textContent = image ? "Загрузить иллюстрацию" : "Добавить видео";
+    const fileType = fileTypes[kind];
+    fileField.hidden = !fileType;
+    file.accept = fileType?.accept || "";
+    fileField.querySelector("label").textContent = fileType?.label || "Файл";
+    urlField.querySelector("label").textContent = fileType ? "Источник (необязательно)" : "Ссылка на YouTube";
+    title.placeholder = fileType ? "По умолчанию — имя файла" : "";
+    imageChoice.setAttribute("aria-pressed", String(kind === "image"));
+    videoChoice.setAttribute("aria-pressed", String(kind === "youtube"));
+    modelChoice.setAttribute("aria-pressed", String(kind === "model"));
+    add.textContent = fileType?.action || "Добавить видео";
   }
   imageChoice.onclick = () => updateType("image");
   videoChoice.onclick = () => updateType("youtube");
+  modelChoice.onclick = () => updateType("model");
   updateType(kind);
   draw();
 
   add.onclick = () => {
-    const image = kind === "image";
+    const fileType = fileTypes[kind];
     const source = url.value.trim();
     const validURL = /^https?:\/\//i.test(source);
-    if (image ? (!file.files.length || (source && !validURL)) : (!title.value.trim() || !validURL)) {
-      message(status, image ? "Выберите файл. Если указан источник, он должен начинаться с https:// или http://." : "Укажите название и ссылку на видео.", true);
+    if (fileType ? (!file.files.length || (source && !validURL)) : (!title.value.trim() || !validURL)) {
+      message(status, fileType ? "Выберите файл. Если указан источник, он должен начинаться с https:// или http://." : "Укажите название и ссылку на видео.", true);
       return;
     }
-    if (image && file.files[0].size > 10 * 1024 * 1024) {
-      message(status, "Максимальный размер изображения — 10 МБ.", true);
+    if (fileType && file.files[0].size > fileType.maxMiB * 1024 * 1024) {
+      message(status, `Максимальный размер файла — ${fileType.maxMiB} МиБ.`, true);
       return;
     }
     run(upload, status, async () => {
       let payload = { url: url.value.trim(), title: title.value.trim() };
-      if (image) {
+      if (fileType) {
         payload = new FormData();
         payload.set("file", file.files[0]);
         payload.set("title", title.value.trim() || file.files[0].name);
         payload.set("source_url", source);
       }
-      const asset = await requestJSON(`/api/editorial/media/${image ? "images" : "youtube"}`, { method: "POST", body: payload });
+      const asset = await requestJSON(`/api/editorial/media/${fileType?.path || "youtube"}`, { method: "POST", body: payload });
       items.push({ media_id: asset.id, caption: caption.value.trim(), asset });
       title.value = url.value = caption.value = "";
-      if (image) file.value = "";
+      if (fileType) file.value = "";
       draw();
       message(status, "Вложение добавлено. Сохраните изменения, чтобы прикрепить его к статье.");
-    }, image ? "Проверьте формат изображения и ссылку на источник." : "Проверьте ссылку на YouTube.");
+    }, fileType?.error || "Проверьте ссылку на YouTube.");
   };
   return node("div", { class: "editorial-stack" }, list, upload, status);
 }

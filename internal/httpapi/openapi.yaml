@@ -101,8 +101,8 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /api/media/{id}:
     get:
-      operationId: getImage
-      summary: Получить иллюстрацию, прикреплённую к опубликованной статье
+      operationId: getMediaFile
+      summary: Получить иллюстрацию или 3D-модель опубликованной статьи
       parameters:
         - name: id
           in: path
@@ -110,12 +110,13 @@ paths:
           schema: { type: integer, format: int64, minimum: 1 }
       responses:
         '200':
-          description: Файл иллюстрации
+          description: Файл вложения
           content:
             image/png: {}
             image/jpeg: {}
             image/gif: {}
             image/webp: {}
+            model/gltf-binary: {}
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -352,7 +353,7 @@ paths:
       security: [{ sessionCookie: [] }]
       responses:
         '200':
-          description: Метаданные медиа и служебная ссылка для предпросмотра иллюстрации
+          description: Метаданные медиа и служебная ссылка для предпросмотра файла
           content:
             application/json:
               schema:
@@ -361,6 +362,7 @@ paths:
                   - type: object
                     properties:
                       image_url: { type: string }
+                      model_url: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -370,17 +372,18 @@ paths:
       - $ref: '#/components/parameters/ArticleId'
       - $ref: '#/components/parameters/MediaId'
     get:
-      operationId: previewEditorialImage
-      summary: Открыть иллюстрацию статьи, доступной для проверки или редактирования
+      operationId: previewEditorialMediaFile
+      summary: Открыть файл статьи, доступной для проверки или редактирования
       security: [{ sessionCookie: [] }]
       responses:
         '200':
-          description: Файл иллюстрации
+          description: Файл вложения
           content:
             image/png: {}
             image/jpeg: {}
             image/gif: {}
             image/webp: {}
+            model/gltf-binary: {}
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -409,6 +412,29 @@ paths:
     post:
       operationId: uploadImage
       summary: Загрузить PNG, JPEG, GIF или WebP размером до 10 МиБ
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                title: { type: string }
+                source_url: { type: string }
+      responses:
+        '201': { $ref: '#/components/responses/StoredMedia' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { description: Превышен допустимый размер }
+        '415': { description: Требуется multipart/form-data }
+  /api/editorial/media/models:
+    post:
+      operationId: uploadModel
+      summary: Загрузить GLB 2.0 со встроенными ресурсами размером до 25 МиБ
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -622,7 +648,7 @@ components:
       required: [id, kind, title, source_url]
       properties:
         id: { type: integer, format: int64, minimum: 1 }
-        kind: { type: string, enum: [image, youtube] }
+        kind: { type: string, enum: [image, youtube, model] }
         title: { type: string }
         source_url: { type: string }
         youtube_video_id: { type: string }
@@ -824,12 +850,13 @@ components:
       type: object
       required: [kind, title, source_url, caption, position]
       properties:
-        kind: { type: string, enum: [image, youtube] }
+        kind: { type: string, enum: [image, youtube, model] }
         title: { type: string }
         source_url: { type: string }
         caption: { type: string }
         position: { type: integer, minimum: 0 }
         image_url: { type: string, description: Путь к файлу для вложения image }
+        model_url: { type: string, description: Путь к файлу GLB для вложения model }
         youtube_video_id: { type: string, description: Идентификатор ролика для вложения youtube }
     TimelineEntry:
       type: object

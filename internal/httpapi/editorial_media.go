@@ -31,23 +31,28 @@ func (h editorialHandler) attachment(w http.ResponseWriter, r *http.Request, use
 	response := struct {
 		storedMedia
 		ImageURL string `json:"image_url,omitempty"`
+		ModelURL string `json:"model_url,omitempty"`
 	}{storedMedia: storedMediaResponse(asset)}
-	if asset.Kind == domain.MediaImage {
-		response.ImageURL = fmt.Sprintf("%s/%d/media/%d/file", editorialArticles, id, asset.ID)
+	fileURL := fmt.Sprintf("%s/%d/media/%d/file", editorialArticles, id, asset.ID)
+	switch asset.Kind {
+	case domain.MediaImage:
+		response.ImageURL = fileURL
+	case domain.MediaModel:
+		response.ModelURL = fileURL
 	}
 	writeJSON(w, http.StatusOK, response)
 }
 
 func (h editorialHandler) attachmentFile(w http.ResponseWriter, r *http.Request, user usecase.User) {
 	_, asset, err := h.findAttachment(r, user)
-	if err == nil && asset.Kind != domain.MediaImage {
+	if err == nil && asset.Kind == domain.MediaYouTube {
 		err = usecase.ErrNotFound
 	}
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	serveImage(w, r, h.images, asset.StorageKey)
+	serveMediaFile(w, r, h.images, asset.StorageKey)
 }
 
 func (h editorialHandler) findAttachment(r *http.Request, user usecase.User) (domain.ArticleID, domain.MediaAsset, error) {
@@ -63,34 +68,46 @@ func (h editorialHandler) findAttachment(r *http.Request, user usecase.User) (do
 	return id, asset, err
 }
 
-func (h editorialHandler) uploadImage(w http.ResponseWriter, r *http.Request, user usecase.User) {
-	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || contentType != "multipart/form-data" {
-		writeError(w, r, errUnsupportedMediaType)
-		return
+func (h editorialHandler) uploadFile(kind domain.MediaKind) func(http.ResponseWriter, *http.Request, usecase.User) {
+	limit := int64(localmedia.MaxImageBytes)
+	if kind == domain.MediaModel {
+		limit = localmedia.MaxModelBytes
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, localmedia.MaxImageBytes+(64<<10))
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		var maxErr *http.MaxBytesError
-		if !errors.As(err, &maxErr) {
-			err = usecase.ErrInvalidInput
+	return func(w http.ResponseWriter, r *http.Request, user usecase.User) {
+		contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || contentType != "multipart/form-data" {
+			writeError(w, r, errUnsupportedMediaType)
+			return
 		}
-		writeError(w, r, err)
-		return
+		r.Body = http.MaxBytesReader(w, r.Body, limit+(64<<10))
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			var maxErr *http.MaxBytesError
+			if !errors.As(err, &maxErr) {
+				err = usecase.ErrInvalidInput
+			}
+			writeError(w, r, err)
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		if len(r.MultipartForm.File["file"]) != 1 {
+			writeError(w, r, usecase.ErrInvalidInput)
+			return
+		}
+		file, _, err := r.FormFile("file")
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		defer file.Close()
+		title, source := r.PostForm.Get("title"), r.PostForm.Get("source_url")
+		var asset domain.MediaAsset
+		if kind == domain.MediaModel {
+			asset, err = h.service.UploadModel(r.Context(), user.Role, h.images, title, source, file)
+		} else {
+			asset, err = h.service.UploadImage(r.Context(), user.Role, h.images, title, source, file)
+		}
+		writeStoredMedia(w, r, http.StatusCreated, asset, err)
 	}
-	defer r.MultipartForm.RemoveAll()
-	if len(r.MultipartForm.File["file"]) != 1 {
-		writeError(w, r, usecase.ErrInvalidInput)
-		return
-	}
-	file, _, err := r.FormFile("file")
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	defer file.Close()
-	asset, err := h.service.UploadImage(r.Context(), user.Role, h.images, r.PostForm.Get("title"), r.PostForm.Get("source_url"), file)
-	writeStoredMedia(w, r, http.StatusCreated, asset, err)
 }
 
 func (h editorialHandler) addYouTube(w http.ResponseWriter, r *http.Request, user usecase.User) {

@@ -163,7 +163,7 @@ func TestPublishedReader(t *testing.T) {
 			if err := pool.QueryRow(ctx, "SELECT id FROM media WHERE storage_key = $1", storageKey).Scan(&id); err != nil {
 				t.Fatal(err)
 			}
-			key, err := service.ImageKey(ctx, id)
+			key, err := service.FileKey(ctx, id)
 			if storageKey == "AAAA.png" {
 				if key != storageKey || err != nil {
 					t.Fatalf("published image = %q, error = %v", key, err)

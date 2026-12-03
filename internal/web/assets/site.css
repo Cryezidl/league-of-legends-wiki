@@ -548,6 +548,10 @@ figcaption a { justify-self: start; }
   background: var(--surface);
   color: var(--text);
 }
+.model-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
+.model-preview model-viewer { display: block; width: 100%; height: clamp(14rem, 55dvh, 36rem); background: var(--panel); }
+.model-preview-status { margin: 0; padding: 0 1rem 1rem; }
+.model-preview-status:empty { display: none; }
 .character-gallery::backdrop { background: rgb(10 14 20 / 85%); }
 .character-gallery > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem 1rem; }
 .character-gallery figure { padding: .6rem 1rem 0; background: var(--panel); }

@@ -33,12 +33,12 @@ func cardResponse(card usecase.ArticleCard) articleCard {
 func imageCardResponse(card usecase.ArticleCard) articleSearchCard {
 	result := articleSearchCard{articleCard: cardResponse(card)}
 	if card.CoverImage > 0 {
-		result.ImageURL = imageURL(card.CoverImage)
+		result.ImageURL = mediaFileURL(card.CoverImage)
 	}
 	return result
 }
 
-func imageURL(id domain.MediaID) string {
+func mediaFileURL(id domain.MediaID) string {
 	return "/api/media/" + strconv.FormatInt(int64(id), 10)
 }
 
@@ -56,6 +56,7 @@ type mediaItem struct {
 	Caption        string           `json:"caption"`
 	Position       int              `json:"position"`
 	ImageURL       string           `json:"image_url,omitempty"`
+	ModelURL       string           `json:"model_url,omitempty"`
 	YouTubeVideoID string           `json:"youtube_video_id,omitempty"`
 }
 
@@ -158,7 +159,9 @@ func articleResponse(page usecase.ArticlePage) articlePage {
 		}
 		switch asset.Kind {
 		case domain.MediaImage:
-			media.ImageURL = imageURL(asset.ID)
+			media.ImageURL = mediaFileURL(asset.ID)
+		case domain.MediaModel:
+			media.ModelURL = mediaFileURL(asset.ID)
 		case domain.MediaYouTube:
 			media.YouTubeVideoID = asset.YouTubeVideoID
 		}
@@ -178,7 +181,7 @@ func regionDetailsResponse(page usecase.ArticlePage) *regionPageDetails {
 		result.Summary = &page.Body
 	}
 	if result.SymbolID != nil {
-		result.SymbolURL = imageURL(*result.SymbolID)
+		result.SymbolURL = mediaFileURL(*result.SymbolID)
 	}
 	seen := make(map[string]bool)
 	representativeNames := make(map[string]string)

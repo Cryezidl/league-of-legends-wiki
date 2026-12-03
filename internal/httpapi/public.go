@@ -36,7 +36,7 @@ func RegisterPublic(mux *http.ServeMux, service usecase.Public, images ImageRead
 	mux.HandleFunc("GET /api/articles/{slug}", h.article)
 	mux.HandleFunc("GET /api/timeline", h.timeline)
 	mux.HandleFunc("GET /api/map/markers", h.mapPoints)
-	mux.HandleFunc("GET /api/media/{id}", h.image)
+	mux.HandleFunc("GET /api/media/{id}", h.mediaFile)
 	mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
 		_, _ = io.WriteString(w, openAPI)
@@ -110,21 +110,21 @@ func (h publicHandler) mapPoints(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, itemList[mapPoint]{Items: items})
 }
 
-func (h publicHandler) image(w http.ResponseWriter, r *http.Request) {
+func (h publicHandler) mediaFile(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, r, usecase.ErrInvalidInput)
 		return
 	}
-	key, err := h.service.ImageKey(r.Context(), domain.MediaID(id))
+	key, err := h.service.FileKey(r.Context(), domain.MediaID(id))
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	serveImage(w, r, h.images, key)
+	serveMediaFile(w, r, h.images, key)
 }
 
-func serveImage(w http.ResponseWriter, r *http.Request, images ImageReader, key string) {
+func serveMediaFile(w http.ResponseWriter, r *http.Request, images ImageReader, key string) {
 	file, err := images.Open(key)
 	if errors.Is(err, fs.ErrNotExist) {
 		writeError(w, r, usecase.ErrNotFound)
@@ -150,6 +150,8 @@ func serveImage(w http.ResponseWriter, r *http.Request, images ImageReader, key 
 		w.Header().Set("Content-Type", "image/png")
 	case strings.HasSuffix(key, ".webp"):
 		w.Header().Set("Content-Type", "image/webp")
+	case strings.HasSuffix(key, ".glb"):
+		w.Header().Set("Content-Type", "model/gltf-binary")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, key, info.ModTime(), file)
@@ -182,6 +184,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, usecase.ErrBiographyEvent):
 		status, message = http.StatusBadRequest, "biography event must be a published event article"
+	case errors.Is(err, localmedia.ErrInvalidModel):
+		status, message = http.StatusBadRequest, "expected a valid GLB 2.0 model with embedded assets"
 	case errors.Is(err, localmedia.ErrInvalidImage):
 		status, message = http.StatusBadRequest, "unsupported or damaged image"
 	case errors.Is(err, usecase.ErrInvalidInput), errors.Is(err, domain.ErrInvalidArticleKind),
@@ -200,7 +204,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, message = http.StatusConflict, "draft type is used by other articles"
 	case errors.Is(err, domain.ErrInvalidTransition):
 		status, message = http.StatusConflict, "article status does not allow this action"
-	case errors.As(err, &maxErr), errors.Is(err, localmedia.ErrImageTooLarge):
+	case errors.As(err, &maxErr), errors.Is(err, localmedia.ErrImageTooLarge), errors.Is(err, localmedia.ErrModelTooLarge):
 		status, message = http.StatusRequestEntityTooLarge, "request body too large"
 	case errors.Is(err, errUnsupportedMediaType):
 		status, message = http.StatusUnsupportedMediaType, "unsupported request content type"

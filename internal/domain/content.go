@@ -63,6 +63,7 @@ type MediaKind string
 
 const (
 	MediaImage   MediaKind = "image"
+	MediaModel   MediaKind = "model"
 	MediaYouTube MediaKind = "youtube"
 )
 

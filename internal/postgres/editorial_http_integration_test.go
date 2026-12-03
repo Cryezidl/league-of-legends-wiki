@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -29,6 +30,7 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	applySQL(t, pool, "demo.sql")
 	applySQL(t, pool, "character_demo.sql")
 	applySQL(t, pool, "migrations", "0006_wiki_article_details.sql")
+	applySQL(t, pool, "migrations", "0007_model_media.sql")
 	store := postgres.New(pool)
 	auth := usecase.NewAuth(store)
 	const editorPassword = "editor-test-password"
@@ -68,7 +70,7 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	type resourceID struct {
 		ID int64 `json:"id"`
 	}
-	var region, video, illustration resourceID
+	var region, video, illustration, model resourceID
 	editor.json(http.MethodGet, "/api/editorial/references/demacia", "", 200, &region)
 	editor.json(http.MethodPost, "/api/editorial/media/youtube", `{"url":"https://youtu.be/aR-KAldshAE"}`, 200, &video)
 
@@ -87,8 +89,38 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	_, payload := editor.do(http.MethodPost, "/api/editorial/media/images", form.FormDataContentType(), &upload, "", 201)
 	decodeResponse(t, payload, &illustration)
 
+	const modelUpload = "/api/editorial/media/models"
+	metadata := `{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"accessors":[{"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}]}`
+	metadata += strings.Repeat(" ", (4-len(metadata)%4)%4)
+	glb := make([]byte, 20+len(metadata))
+	copy(glb, "glTF")
+	binary.LittleEndian.PutUint32(glb[4:], 2)
+	binary.LittleEndian.PutUint32(glb[8:], uint32(len(glb)))
+	binary.LittleEndian.PutUint32(glb[12:], uint32(len(metadata)))
+	copy(glb[16:], "JSON")
+	copy(glb[20:], metadata)
+	uploadModel := func(client sessionClient, data []byte, status int) []byte {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		part, err := form.CreateFormFile("file", "model.glb")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, payload := client.do(http.MethodPost, modelUpload, form.FormDataContentType(), &body, "", status)
+		return payload
+	}
+	uploadModel(moderator, glb, 403)
+	uploadModel(editor, glb[:len(glb)-1], 400)
+	decodeResponse(t, uploadModel(editor, glb, 201), &model)
+
 	draftBody := fmt.Sprintf(`{"kind":"location","slug":"editorial-http-location","title":"New location","region_id":%d,
-		"marker":{"x":0.5,"y":0.5},"media":[{"media_id":%d},{"media_id":%d,"position":1}]}`, region.ID, illustration.ID, video.ID)
+		"marker":{"x":0.5,"y":0.5},"media":[{"media_id":%d},{"media_id":%d,"position":1},{"media_id":%d,"position":2}]}`, region.ID, illustration.ID, video.ID, model.ID)
 	moderator.json(http.MethodPost, articles, draftBody, 403, nil)
 	editor.do(http.MethodPost, articles, "application/json", strings.NewReader(draftBody), "https://other.example", 403)
 
@@ -107,6 +139,10 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	const publicURL = "/api/articles/editorial-http-location"
 	imageURL := fmt.Sprintf("/api/media/%d", illustration.ID)
 	privateImage := fmt.Sprintf("%s/media/%d/file", path, illustration.ID)
+	modelURL := fmt.Sprintf("/api/media/%d", model.ID)
+	privateModel := fmt.Sprintf("%s/media/%d/file", path, model.ID)
+	anonymous.json(http.MethodGet, modelURL, "", 404, nil)
+	anonymous.json(http.MethodGet, privateModel, "", 401, nil)
 	anonymous.json(http.MethodGet, publicURL, "", 404, nil)
 	anonymous.json(http.MethodGet, imageURL, "", 404, nil)
 	anonymous.json(http.MethodGet, privateImage, "", 401, nil)
@@ -121,6 +157,10 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	reviewResponse, reviewBytes := moderator.do(http.MethodGet, privateImage, "", nil, "", 200)
 	if !bytes.Equal(draftBytes, reviewBytes) || reviewResponse.Header.Get("Cache-Control") != "no-store" {
 		t.Fatal("review image is missing or cacheable")
+	}
+	modelResponse, reviewModel := moderator.do(http.MethodGet, privateModel, "", nil, "", 200)
+	if !bytes.Equal(glb, reviewModel) || modelResponse.Header.Get("Content-Type") != "model/gltf-binary" {
+		t.Fatal("review did not return the GLB model")
 	}
 	var clipDetails struct {
 		YouTubeVideoID string `json:"youtube_video_id"`
@@ -152,9 +192,20 @@ func TestEditorialHTTPWorkflow(t *testing.T) {
 	moderator.json(http.MethodPost, path+"/publish", revisionBody(draft.Revision), 204, nil)
 
 	var published struct {
-		Body string `json:"body"`
+		Body  string `json:"body"`
+		Media []struct {
+			Kind     string `json:"kind"`
+			ModelURL string `json:"model_url"`
+		} `json:"media"`
 	}
 	anonymous.json(http.MethodGet, publicURL, "", 200, &published)
+	if len(published.Media) != 3 || published.Media[2].Kind != "model" || published.Media[2].ModelURL != modelURL {
+		t.Fatalf("public article is missing the model: %+v", published.Media)
+	}
+	modelResponse, publicModel := anonymous.do(http.MethodGet, modelURL, "", nil, "", 200)
+	if !bytes.Equal(glb, publicModel) || modelResponse.Header.Get("Content-Type") != "model/gltf-binary" {
+		t.Fatal("public API did not return the GLB model")
+	}
 	if published.Body != "Updated description" {
 		t.Fatalf("published article body = %q", published.Body)
 	}

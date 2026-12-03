@@ -1,5 +1,6 @@
 import { articleURL, empty, field, heading, kindNames, link, loading, node, requestJSON, select, sourceLink } from "./ui.js";
 import { characterImages, characterPage, characterPortraits, publicImageURL } from "./character-page.js";
+import { modelPreview } from "./model-preview.js";
 
 const main = document.querySelector("#main");
 const currentURL = new URL(window.location.href);
@@ -425,6 +426,8 @@ function mediaFigure(item) {
   const figure = node("figure", { class: "media-figure" });
   if (item.kind === "image" && publicImageURL.test(item.image_url)) {
     figure.append(node("img", { src: item.image_url, alt: item.caption || item.title || "Иллюстрация", loading: "lazy" }));
+  } else if (item.kind === "model" && publicImageURL.test(item.model_url)) {
+    figure.append(modelPreview(item.model_url, title));
   } else if (item.kind === "youtube" && /^[A-Za-z0-9_-]{11}$/.test(item.youtube_video_id || "")) {
     const player = node("div", { class: "video-player" });
     const videoID = item.youtube_video_id;
@@ -447,7 +450,7 @@ function mediaFigure(item) {
   figure.append(node("figcaption", {},
     node("strong", {}, title),
     ...(item.caption && item.caption !== title ? [node("p", {}, item.caption)] : []),
-    ...(item.kind === "image" ? [sourceLink(item.source_url, "Источник")] : [])),
+    ...(item.kind !== "youtube" ? [sourceLink(item.source_url, "Источник")] : [])),
   );
   return figure;
 }
